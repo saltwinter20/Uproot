@@ -36,13 +36,24 @@ jobs:
           Copy-Item target/x86_64-pc-windows-msvc/release/uproot-cli.exe `
             apps/desktop/src-tauri/binaries/uproot-cli-x86_64-pc-windows-msvc.exe -Force
 
+      - name: Check Rust formatting & lints
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+
       - name: Run Rust workspace tests
         run: cargo test --workspace
+
+      - name: Check & test Tauri backend
+        run: |
+          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
 
       - name: Install frontend dependencies & build desktop installer
         working-directory: apps/desktop
         run: |
           pnpm install --frozen-lockfile || pnpm install
+          pnpm check
           pnpm build
           pnpm tauri build --target x86_64-pc-windows-msvc
 
