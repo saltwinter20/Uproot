@@ -239,6 +239,14 @@ export interface TargetAnalysis {
   quick_shortcut_only: boolean
 }
 
+export interface LastSession {
+  target: TargetAnalysis | null
+  scan: ScanReport | null
+  plan: CleanupPlan | null
+  remove: RemoveReport | null
+  verify: VerifyReport | null
+}
+
 export interface SystemStatus {
   hostname: string
   is_admin: boolean

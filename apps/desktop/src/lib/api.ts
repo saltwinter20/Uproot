@@ -6,6 +6,7 @@ import type {
   ForensicEvent,
   ImmunizationPreview,
   ImmunizationState,
+  LastSession,
   RemoveReport,
   RulePackSummary,
   ScanReport,
@@ -16,6 +17,40 @@ import type {
 } from '@/types/uproot'
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+
+const DEMO_SESSION_KEY = 'uproot-demo-session-v1'
+
+type DemoSession = Partial<LastSession>
+
+function readDemoSession(): DemoSession {
+  try {
+    return JSON.parse(localStorage.getItem(DEMO_SESSION_KEY) || '{}') as DemoSession
+  } catch {
+    return {}
+  }
+}
+
+function writeDemoSession(patch: DemoSession) {
+  try {
+    localStorage.setItem(DEMO_SESSION_KEY, JSON.stringify({ ...readDemoSession(), ...patch }))
+  } catch {
+    // localStorage may be unavailable in restricted webviews; preview still works in-memory.
+  }
+}
+
+export async function loadLastSession(): Promise<LastSession> {
+  if (isTauri()) {
+    return invoke<LastSession>('load_last_session')
+  }
+  const s = readDemoSession()
+  return {
+    target: s.target ?? null,
+    scan: s.scan ?? null,
+    plan: s.plan ?? null,
+    remove: s.remove ?? null,
+    verify: s.verify ?? null,
+  }
+}
 
 export async function getSystemStatus(): Promise<SystemStatus> {
   if (isTauri()) {
@@ -54,7 +89,7 @@ export async function runScan(): Promise<ScanReport> {
   if (isTauri()) {
     return invoke<ScanReport>('run_scan')
   }
-  return {
+  const report: ScanReport = {
     report_id: 'demo-scan-0001',
     schema_version: '1.0',
     created_at: new Date().toISOString(),
@@ -165,6 +200,8 @@ export async function runScan(): Promise<ScanReport> {
       },
     ],
   }
+  writeDemoSession({ scan: report, target: null, plan: null, remove: null, verify: null })
+  return report
 }
 
 export async function buildCleanupPlan(
@@ -182,7 +219,7 @@ export async function buildCleanupPlan(
     })
   }
   const items = report.findings.filter((f) => selectedIds.includes(f.id) && f.removable)
-  return {
+  const plan: CleanupPlan = {
     plan_id: 'demo-plan-0001',
     created_at: new Date().toISOString(),
     scan_report_id: report.report_id,
@@ -193,6 +230,8 @@ export async function buildCleanupPlan(
     create_restore_point: createRestorePoint,
     plan_hash: 'demo-plan-hash',
   }
+  writeDemoSession({ plan })
+  return plan
 }
 
 export async function executeCleanupPlan(
@@ -203,7 +242,7 @@ export async function executeCleanupPlan(
     return invoke<RemoveReport>('execute_cleanup_plan', { plan, dryRun })
   }
   const deferred = dryRun ? [] : plan.items.filter((i) => i.likely_needs_safemode)
-  return {
+  const report: RemoveReport = {
     report_id: 'demo-rem-0001',
     created_at: new Date().toISOString(),
     plan_id: plan.plan_id,
@@ -231,6 +270,8 @@ export async function executeCleanupPlan(
     reboot_recommended: !dryRun,
     safemode_recommended: deferred.length > 0,
   }
+  if (!dryRun) writeDemoSession({ remove: report, verify: null })
+  return report
 }
 
 export async function runVerify(
@@ -241,7 +282,7 @@ export async function runVerify(
     if (profile) return invoke<VerifyReport>('run_target_verify', { previous, profile })
     return invoke<VerifyReport>('run_verify', { previous })
   }
-  return {
+  const report: VerifyReport = {
     created_at: new Date().toISOString(),
     previous_remove_report_id: previous.report_id,
     fresh_scan_report_id: 'demo-fresh-scan',
@@ -255,6 +296,8 @@ export async function runVerify(
       detail: o.status === 'deferred_to_safe_mode' ? '需进入安全模式清理' : '复检已清除',
     })),
   }
+  writeDemoSession({ verify: report })
+  return report
 }
 
 export async function prepareSafeMode(
@@ -311,7 +354,9 @@ export async function analyzeTarget(path: string): Promise<TargetAnalysis> {
   if (isTauri()) {
     return invoke<TargetAnalysis>('analyze_target_cmd', { path })
   }
-  return buildDemoTargetAnalysis(path)
+  const analysis = buildDemoTargetAnalysis(path)
+  writeDemoSession({ target: analysis, scan: analysis.report, plan: null, remove: null, verify: null })
+  return analysis
 }
 
 function buildDemoTargetAnalysis(droppedPath: string): TargetAnalysis {
