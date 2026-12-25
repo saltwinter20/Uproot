@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   Activity,
   AlertTriangle,
@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  FileSearch,
   Lock,
   Moon,
   RefreshCw,
@@ -23,7 +24,9 @@ import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
 import {
+  analyzeTarget,
   applyImmunization,
+  applyTargetImmunization,
   buildCleanupPlan,
   cancelSafeMode,
   collectForensicEvents,
@@ -33,6 +36,7 @@ import {
   listRulePacks,
   prepareSafeMode,
   previewImmunization,
+  previewTargetImmunization,
   restoreBackup,
   rollbackImmunization,
   runScan,
@@ -51,12 +55,14 @@ import {
   type RulePackSummary,
   type ScanReport,
   type SystemStatus,
+  type TargetAnalysis,
+  type TargetProfile,
   type VerifyReport,
 } from '@/types/debundle'
 
-type NavTab = 'scan' | 'verify' | 'safemode' | 'immunize' | 'watch' | 'rules'
+type NavTab = 'target' | 'scan' | 'verify' | 'safemode' | 'immunize' | 'watch' | 'rules'
 
-const activeTab = ref<NavTab>('scan')
+const activeTab = ref<NavTab>('target')
 const isDark = ref(false)
 const status = ref<SystemStatus | null>(null)
 const rulePacks = ref<RulePackSummary[]>([])
@@ -93,7 +99,32 @@ const sinceMinutes = ref(1440)
 // Safe Mode status
 const safeModeResult = ref<string | null>(null)
 
+// Generic target analysis
+const targetAnalysis = ref<TargetAnalysis | null>(null)
+const targetStrength = ref<'conservative' | 'standard' | 'thorough'>('standard')
+const targetPathInput = ref('')
+const dragActive = ref(false)
+const targetPlan = ref<CleanupPlan | null>(null)
+const targetDryReport = ref<RemoveReport | null>(null)
+const targetRemoveReport = ref<RemoveReport | null>(null)
+const targetImmPreview = ref<ImmunizationPreview | null>(null)
+const targetImmState = ref<ImmunizationState | null>(null)
+const targetImmMode = ref<'audit' | 'enforce'>('audit')
+const targetBlockCert = ref(false)
+const verifyProfile = ref<TargetProfile | null>(null)
+let unlistenDragDrop: (() => void) | null = null
+
+const targetStats = computed(() => {
+  const all = targetAnalysis.value?.report.findings ?? []
+  return {
+    total: all.length,
+    removable: all.filter((f) => f.removable).length,
+    sourceCount: targetAnalysis.value?.source_candidates.length ?? 0,
+  }
+})
+
 const navItems: { id: NavTab; label: string; icon: typeof ScanSearch }[] = [
+  { id: 'target', label: '目标分析', icon: FileSearch },
   { id: 'scan', label: '扫描与清理', icon: ScanSearch },
   { id: 'verify', label: '重启复检', icon: CheckCircle2 },
   { id: 'safemode', label: '安全模式', icon: ShieldAlert },
@@ -168,12 +199,188 @@ function clearSelection() {
   selectedIds.value = new Set()
 }
 
+function idsForStrength(
+  report: ScanReport,
+  strength: 'conservative' | 'standard' | 'thorough',
+): string[] {
+  return report.findings
+    .filter((f) => {
+      if (!f.removable) return false
+      if (strength === 'conservative') {
+        return ['installed_app', 'shortcut', 'run_key', 'startup_file'].includes(f.kind)
+      }
+      if (strength === 'standard') {
+        if (f.kind === 'registry_leftover') return false
+        if (f.kind === 'cache_installer' && f.extra?.source_candidate !== true) return false
+        return true
+      }
+      return true
+    })
+    .map((f) => f.id)
+}
+
+function handleTargetStrengthChange(strength: 'conservative' | 'standard' | 'thorough') {
+  targetStrength.value = strength
+  targetPlan.value = null
+  targetDryReport.value = null
+  targetRemoveReport.value = null
+  targetImmPreview.value = null
+  targetImmState.value = null
+  if (targetAnalysis.value) {
+    selectedIds.value = new Set(idsForStrength(targetAnalysis.value.report, strength))
+    showToast(`已切换为「${strength === 'conservative' ? '保守' : strength === 'standard' ? '标准' : '彻底'}」方案`)
+  }
+}
+
+async function handleAnalyzeTarget(path: string) {
+  const target = path.trim()
+  if (!target) return
+  busy.value = true
+  errorMsg.value = null
+  try {
+    const analysis = await analyzeTarget(target)
+    targetAnalysis.value = analysis
+    targetPathInput.value = target
+    targetPlan.value = null
+    targetDryReport.value = null
+    targetRemoveReport.value = null
+    targetImmPreview.value = null
+    targetImmState.value = null
+    verifyProfile.value = null
+    scanReport.value = analysis.report
+    cleanupPlan.value = null
+    removeReport.value = null
+    verifyReport.value = null
+    selectedIds.value = new Set(idsForStrength(analysis.report, targetStrength.value))
+    expandedGroups.value = new Set(groupedFindings.value.map((g) => g.productName))
+    activeFinding.value = analysis.report.findings[0] ?? null
+    showToast(`已分析目标：${analysis.profile.display_name}（关联 ${analysis.report.findings.length} 项）`)
+  } catch (e) {
+    errorMsg.value = String(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+function handleBrowserDrop(ev: DragEvent) {
+  dragActive.value = false
+  const file = ev.dataTransfer?.files?.[0]
+  if (!file) return
+  const anyFile = file as File & { path?: string }
+  const path = anyFile.path || `C:\\Users\\Alice\\Desktop\\${file.name}`
+  activeTab.value = 'target'
+  void handleAnalyzeTarget(path)
+}
+
+async function handleTargetExample() {
+  await handleAnalyzeTarget('C:\\Users\\Alice\\Desktop\\RogueBox 工具箱.lnk')
+}
+
+async function handleTargetPrepare() {
+  if (!targetAnalysis.value || selectedIds.value.size === 0) return
+  busy.value = true
+  errorMsg.value = null
+  try {
+    const plan = await buildCleanupPlan(
+      targetAnalysis.value.report,
+      Array.from(selectedIds.value),
+      runUninstallers.value,
+      createRestorePoint.value,
+    )
+    targetPlan.value = plan
+    cleanupPlan.value = plan
+    targetDryReport.value = await executeCleanupPlan(plan, true)
+    showToast('目标清理方案 Dry-Run 预览已生成')
+  } catch (e) {
+    errorMsg.value = String(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function handleTargetExecute() {
+  if (!targetAnalysis.value || selectedIds.value.size === 0) return
+  busy.value = true
+  errorMsg.value = null
+  try {
+    let plan = targetPlan.value
+    if (!plan) {
+      plan = await buildCleanupPlan(
+        targetAnalysis.value.report,
+        Array.from(selectedIds.value),
+        runUninstallers.value,
+        createRestorePoint.value,
+      )
+      targetPlan.value = plan
+      cleanupPlan.value = plan
+      targetDryReport.value = await executeCleanupPlan(plan, true)
+    }
+    const rep = await executeCleanupPlan(plan, false)
+    targetRemoveReport.value = rep
+    removeReport.value = rep
+    verifyProfile.value = targetAnalysis.value.profile
+    showToast('目标清理已执行，请检查结果与备份清单')
+  } catch (e) {
+    errorMsg.value = String(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function handleTargetImmunizePreview() {
+  if (!targetAnalysis.value) return
+  busy.value = true
+  errorMsg.value = null
+  try {
+    targetImmPreview.value = await previewTargetImmunization(
+      targetAnalysis.value.profile,
+      targetImmMode.value,
+      true,
+      true,
+    )
+    showToast('已生成目标免疫策略预览')
+  } catch (e) {
+    errorMsg.value = String(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function handleTargetImmunizeApply() {
+  if (!targetAnalysis.value) return
+  busy.value = true
+  errorMsg.value = null
+  try {
+    const thumbprints =
+      targetBlockCert.value && targetAnalysis.value.profile.signer_thumbprint
+        ? [targetAnalysis.value.profile.signer_thumbprint]
+        : []
+    targetImmState.value = await applyTargetImmunization(
+      targetAnalysis.value.profile,
+      targetImmMode.value,
+      true,
+      true,
+      thumbprints,
+    )
+    showToast('目标免疫策略已应用（支持一键回滚）')
+  } catch (e) {
+    errorMsg.value = String(e)
+  } finally {
+    busy.value = false
+  }
+}
+
 async function handleScan() {
   busy.value = true
   errorMsg.value = null
   try {
     const rep = await runScan()
     scanReport.value = rep
+    targetAnalysis.value = null
+    targetPlan.value = null
+    targetDryReport.value = null
+    targetRemoveReport.value = null
+    verifyProfile.value = null
     cleanupPlan.value = null
     selectedIds.value = new Set()
     expandedGroups.value = new Set(groupedFindings.value.map((g) => g.productName))
@@ -200,6 +407,7 @@ async function handleExecute(dryRun: boolean) {
     cleanupPlan.value = plan
     const rep = await executeCleanupPlan(plan, dryRun)
     removeReport.value = rep
+    if (!dryRun) verifyProfile.value = null
     showToast(dryRun ? '预览完成，未改动系统' : '清理任务已执行，请检查结果与备份清单')
   } catch (e) {
     errorMsg.value = String(e)
@@ -216,7 +424,7 @@ async function handleVerify() {
   busy.value = true
   errorMsg.value = null
   try {
-    verifyReport.value = await runVerify(removeReport.value)
+    verifyReport.value = await runVerify(removeReport.value, verifyProfile.value ?? undefined)
     showToast('复检对比已完成')
   } catch (e) {
     errorMsg.value = String(e)
@@ -378,6 +586,31 @@ function confidenceBadge(c: Finding['confidence']) {
 onMounted(async () => {
   status.value = await getSystemStatus()
   rulePacks.value = await listRulePacks()
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    try {
+      const { getCurrentWebview } = await import('@tauri-apps/api/webview')
+      unlistenDragDrop = await getCurrentWebview().onDragDropEvent((event) => {
+        const payload = event.payload
+        if (payload.type === 'enter' || payload.type === 'over') {
+          dragActive.value = true
+        } else if (payload.type === 'leave') {
+          dragActive.value = false
+        } else if (payload.type === 'drop') {
+          dragActive.value = false
+          if (payload.paths.length > 0) {
+            activeTab.value = 'target'
+            void handleAnalyzeTarget(payload.paths[0])
+          }
+        }
+      })
+    } catch (err) {
+      console.warn('target drag-drop listener unavailable', err)
+    }
+  }
+})
+
+onBeforeUnmount(() => {
+  if (unlistenDragDrop) unlistenDragDrop()
 })
 </script>
 
@@ -461,6 +694,267 @@ onMounted(async () => {
           <AlertTriangle class="h-4 w-4 mt-0.5 shrink-0" />
           <div class="selectable break-all">{{ errorMsg }}</div>
         </Alert>
+
+        <!-- TAB 0: TARGET ANALYSIS -->
+        <template v-if="activeTab === 'target'">
+          <Card
+            class="border-2 border-dashed transition-colors"
+            :class="dragActive ? 'border-primary bg-primary/5' : 'border-border'"
+            @dragover.prevent="dragActive = true"
+            @dragleave.prevent="dragActive = false"
+            @drop.prevent="handleBrowserDrop"
+          >
+            <div class="flex flex-col items-center justify-center gap-3 px-4 py-8 text-center">
+              <div class="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <FileSearch class="h-6 w-6" />
+              </div>
+              <div class="text-base font-semibold">把桌面快捷方式、.url、.exe 或文件夹拖到这里</div>
+              <p class="max-w-2xl text-sm text-muted-foreground">
+                自动识别目标软件、关联痕迹、持久化机制与本地源头，并给出保守 / 标准 / 彻底三档清理方案；即使不在内置规则包中也能分析。
+              </p>
+              <div class="flex w-full max-w-2xl flex-col gap-2 pt-2 sm:flex-row">
+                <input
+                  v-model="targetPathInput"
+                  type="text"
+                  placeholder="例如 C:\Users\Alice\Desktop\某某软件.lnk"
+                  class="h-10 flex-1 rounded-md border bg-background px-3 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
+                  @keyup.enter="handleAnalyzeTarget(targetPathInput)"
+                />
+                <Button :disabled="busy || !targetPathInput.trim()" @click="handleAnalyzeTarget(targetPathInput)">
+                  <ScanSearch class="h-4 w-4" />
+                  开始分析
+                </Button>
+              </div>
+              <div class="flex flex-wrap items-center justify-center gap-2 pt-1 text-xs text-muted-foreground">
+                <span v-if="status?.runtime_mode === 'tauri'">Tauri 客户端支持从资源管理器直接拖入文件，自动读取完整路径。</span>
+                <span v-else>浏览器预览模式可拖入文件、输入路径，或使用示例数据。</span>
+                <Button
+                  v-if="status?.runtime_mode === 'browser-demo'"
+                  variant="outline"
+                  size="sm"
+                  :disabled="busy"
+                  @click="handleTargetExample"
+                >
+                  使用示例：RogueBox 流氓软件
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          <template v-if="targetAnalysis">
+            <div class="grid grid-cols-12 gap-5">
+              <div class="col-span-7 space-y-5">
+                <Card class="space-y-3 p-5">
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0">
+                      <div class="text-xs text-muted-foreground">目标识别结果</div>
+                      <div class="mt-0.5 text-lg font-semibold">{{ targetAnalysis.profile.display_name }}</div>
+                      <div class="mt-0.5 break-all font-mono text-xs text-muted-foreground">
+                        {{ targetAnalysis.profile.install_root || '未定位到安装目录（仅快捷方式 / 推广入口）' }}
+                      </div>
+                    </div>
+                    <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                      <Badge :variant="targetAnalysis.profile.identity_confidence >= 70 ? 'success' : 'warning'">
+                        置信度 {{ targetAnalysis.profile.identity_confidence }}/100
+                      </Badge>
+                      <Badge :variant="targetAnalysis.profile.signer_subject ? 'success' : 'destructive'">
+                        {{ targetAnalysis.profile.signer_subject ? '有效签名' : targetAnalysis.profile.signer_status || '未签名' }}
+                      </Badge>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-2 gap-3 text-sm">
+                    <div>
+                      <div class="text-xs text-muted-foreground">发布者</div>
+                      <div>{{ targetAnalysis.profile.company_name || '未知发布者' }}</div>
+                    </div>
+                    <div class="min-w-0">
+                      <div class="text-xs text-muted-foreground">可执行文件</div>
+                      <div class="truncate font-mono text-xs" :title="targetAnalysis.profile.exe_paths.join(' · ')">
+                        {{ targetAnalysis.profile.exe_names.join(' · ') || '—' }}
+                      </div>
+                    </div>
+                    <div>
+                      <div class="text-xs text-muted-foreground">关联痕迹</div>
+                      <div>{{ targetStats.total }} 项（可清理 {{ targetStats.removable }}）</div>
+                    </div>
+                    <div class="min-w-0">
+                      <div class="text-xs text-muted-foreground">卸载注册表</div>
+                      <div class="truncate font-mono text-xs" :title="targetAnalysis.profile.installed_registry_keys.join(' · ')">
+                        {{ targetAnalysis.profile.installed_registry_keys[0] || '未匹配' }}
+                      </div>
+                    </div>
+                  </div>
+                  <Alert v-for="(note, idx) in targetAnalysis.notes" :key="idx" variant="warning">
+                    <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{{ note }}</span>
+                  </Alert>
+                </Card>
+
+                <Card class="space-y-3 p-5">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="text-sm font-semibold">清理方案强度</div>
+                    <Button variant="ghost" size="sm" @click="activeTab = 'scan'">
+                      在“扫描与清理”页查看全部明细 →
+                    </Button>
+                  </div>
+                  <div class="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      :variant="targetStrength === 'conservative' ? 'default' : 'outline'"
+                      @click="handleTargetStrengthChange('conservative')"
+                    >
+                      保守 · 卸载项 / 快捷方式 / 启动项
+                    </Button>
+                    <Button
+                      size="sm"
+                      :variant="targetStrength === 'standard' ? 'default' : 'outline'"
+                      @click="handleTargetStrengthChange('standard')"
+                    >
+                      标准（推荐）· 含持久化与已确认源头
+                    </Button>
+                    <Button
+                      size="sm"
+                      :variant="targetStrength === 'thorough' ? 'default' : 'outline'"
+                      @click="handleTargetStrengthChange('thorough')"
+                    >
+                      彻底 · 含注册表残留与全部缓存安装包
+                    </Button>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2 pt-1">
+                    <Button :disabled="busy || selectedIds.size === 0" @click="handleTargetPrepare">
+                      <ScanSearch class="h-4 w-4" />
+                      生成方案并 Dry-Run 预览（{{ selectedIds.size }} 项）
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      :disabled="busy || selectedIds.size === 0"
+                      @click="handleTargetExecute"
+                    >
+                      <Trash2 class="h-4 w-4" />
+                      确认备份并清理
+                    </Button>
+                    <Button variant="outline" :disabled="busy" @click="handleTargetImmunizePreview">
+                      <ShieldCheck class="h-4 w-4" />
+                      免疫策略预览
+                    </Button>
+                  </div>
+                  <div v-if="targetDryReport" class="space-y-2 rounded-lg border bg-muted/30 p-3">
+                    <div class="flex items-center justify-between text-xs">
+                      <span class="font-medium">Dry-Run 预览</span>
+                      <Badge variant="outline">{{ targetDryReport.outcomes.length }} 项</Badge>
+                    </div>
+                    <div
+                      v-for="o in targetDryReport.outcomes.slice(0, 12)"
+                      :key="o.finding_id"
+                      class="flex items-center justify-between gap-3 text-xs"
+                    >
+                      <span class="truncate font-mono selectable">{{ o.target }}</span>
+                      <span class="shrink-0 text-muted-foreground">{{ ARTIFACT_KIND_LABELS[o.kind] }}</span>
+                    </div>
+                    <div v-if="targetDryReport.outcomes.length > 12" class="text-[11px] text-muted-foreground">
+                      … 其余 {{ targetDryReport.outcomes.length - 12 }} 项可在“扫描与清理”页查看
+                    </div>
+                  </div>
+                  <div v-if="targetRemoveReport" class="space-y-2 rounded-lg border bg-muted/30 p-3">
+                    <div class="flex items-center justify-between text-xs">
+                      <span class="font-medium">实际清理结果</span>
+                      <Badge :variant="targetRemoveReport.deferred_items.length ? 'warning' : 'success'">
+                        成功 {{ targetRemoveReport.outcomes.filter((o) => o.status === 'succeeded').length }} · 安全模式
+                        {{ targetRemoveReport.deferred_items.length }}
+                      </Badge>
+                    </div>
+                    <div class="break-all font-mono text-xs text-muted-foreground">
+                      备份清单: {{ targetRemoveReport.backup_manifest_path }}
+                    </div>
+                  </div>
+                </Card>
+
+                <Card v-if="targetImmPreview" class="space-y-3 p-5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="text-sm font-semibold">可逆免疫策略预览</div>
+                    <div class="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        :variant="targetImmMode === 'audit' ? 'default' : 'outline'"
+                        @click="targetImmMode = 'audit'"
+                      >
+                        Audit
+                      </Button>
+                      <Button
+                        size="sm"
+                        :variant="targetImmMode === 'enforce' ? 'destructive' : 'outline'"
+                        @click="targetImmMode = 'enforce'"
+                      >
+                        Enforce
+                      </Button>
+                      <Button size="sm" :disabled="busy" @click="handleTargetImmunizeApply">应用免疫策略</Button>
+                    </div>
+                  </div>
+                  <label
+                    v-if="targetAnalysis.profile.signer_thumbprint"
+                    class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
+                  >
+                    <Checkbox v-model="targetBlockCert" />
+                    同时把目标有效证书指纹加入不受信任发布者黑名单（影响同发布者软件）
+                  </label>
+                  <pre
+                    v-if="targetImmPreview.applocker_xml"
+                    class="max-h-48 overflow-auto rounded-md border bg-muted/50 p-3 font-mono text-[11px] selectable"
+                  >{{ targetImmPreview.applocker_xml }}</pre>
+                  <pre
+                    v-if="targetImmPreview.wdac_xml"
+                    class="max-h-40 overflow-auto rounded-md border bg-muted/50 p-3 font-mono text-[11px] selectable"
+                  >{{ targetImmPreview.wdac_xml }}</pre>
+                  <Alert v-if="targetImmState" variant="success">
+                    <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0" />
+                    <span class="font-mono text-xs">
+                      免疫策略已应用 · 模式 {{ targetImmState.mode }} · AppLocker {{ targetImmState.applocker_applied }} · WDAC
+                      {{ targetImmState.wdac_applied }}
+                    </span>
+                  </Alert>
+                </Card>
+              </div>
+
+              <div class="col-span-5 space-y-5">
+                <Card class="space-y-3 p-5">
+                  <div class="flex items-center justify-between">
+                    <div class="text-sm font-semibold">疑似本地源头</div>
+                    <Badge variant="outline">{{ targetAnalysis.source_candidates.length }} 项</Badge>
+                  </div>
+                  <div v-if="!targetAnalysis.source_candidates.length" class="text-xs text-muted-foreground">
+                    未发现明显的本地源头或重建机制候选。
+                  </div>
+                  <div
+                    v-for="(s, idx) in targetAnalysis.source_candidates"
+                    :key="idx"
+                    class="space-y-1 rounded-lg border bg-muted/30 p-3 text-xs"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-medium">{{ s.kind }}</span>
+                      <Badge :variant="s.in_standard_plan ? 'warning' : 'outline'">
+                        {{ s.in_standard_plan ? '纳入标准方案' : '仅提示' }}
+                      </Badge>
+                    </div>
+                    <div class="break-all font-mono selectable">{{ s.target }}</div>
+                    <div class="text-muted-foreground">{{ s.reason }}</div>
+                  </div>
+                </Card>
+
+                <Card v-if="targetAnalysis.alternatives.length" class="space-y-2 p-5">
+                  <div class="text-sm font-semibold">其他候选（不会自动清理）</div>
+                  <div
+                    v-for="(alt, idx) in targetAnalysis.alternatives"
+                    :key="idx"
+                    class="space-y-1 rounded-md border bg-muted/30 p-2.5 text-xs"
+                  >
+                    <div class="font-medium">{{ alt.label }}</div>
+                    <div class="break-all text-muted-foreground">{{ alt.detail }}</div>
+                  </div>
+                </Card>
+              </div>
+            </div>
+          </template>
+        </template>
 
         <!-- TAB 1: SCAN & CLEANUP -->
         <template v-if="activeTab === 'scan'">

@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type {
   CertInfo,
   CleanupPlan,
+  Finding,
   ForensicEvent,
   ImmunizationPreview,
   ImmunizationState,
@@ -9,6 +10,8 @@ import type {
   RulePackSummary,
   ScanReport,
   SystemStatus,
+  TargetAnalysis,
+  TargetProfile,
   VerifyReport,
 } from '@/types/debundle'
 
@@ -230,8 +233,12 @@ export async function executeCleanupPlan(
   }
 }
 
-export async function runVerify(previous: RemoveReport): Promise<VerifyReport> {
+export async function runVerify(
+  previous: RemoveReport,
+  profile?: TargetProfile,
+): Promise<VerifyReport> {
   if (isTauri()) {
+    if (profile) return invoke<VerifyReport>('run_target_verify', { previous, profile })
     return invoke<VerifyReport>('run_verify', { previous })
   }
   return {
@@ -297,6 +304,199 @@ export async function previewImmunization(
     thumbprints,
     applied: false,
     state_path: null,
+  }
+}
+
+export async function analyzeTarget(path: string): Promise<TargetAnalysis> {
+  if (isTauri()) {
+    return invoke<TargetAnalysis>('analyze_target_cmd', { path })
+  }
+  return buildDemoTargetAnalysis(path)
+}
+
+function buildDemoTargetAnalysis(droppedPath: string): TargetAnalysis {
+  const fileName = droppedPath.split(/[\\/]/).pop() || 'RogueBox 工具箱.lnk'
+  const stem = fileName.replace(/\.[^.]+$/, '') || 'RogueBox 工具箱'
+  const displayName = /roguebox/i.test(stem) || stem === fileName.replace(/\.[^.]+$/, '') ? stem : 'RogueBox 工具箱'
+  const shortcutPath = /[\\/]/.test(droppedPath) ? droppedPath : `C:\\Users\\Alice\\Desktop\\${fileName}`
+  const root = 'C:\\Users\\Alice\\AppData\\Local\\RogueBox'
+  const exe = `${root}\\RogueBox.exe`
+  const finding = (
+    id: string,
+    kind: Finding['kind'],
+    target: string,
+    name: string,
+    score = 85,
+    extra: Record<string, unknown> = {},
+  ): Finding => ({
+    id,
+    rule_pack_id: 'generic-target',
+    product_id: displayName,
+    product_name: displayName,
+    kind,
+    target,
+    display_name: name,
+    uninstall_cmd: kind === 'installed_app' ? `"${root}\\uninst.exe"` : null,
+    signer: null,
+    confidence: score >= 70 ? 'high' : 'medium',
+    score,
+    evidence: [{ source: 'product_name_match', detail: `关联目标: ${displayName}`, weight: score }],
+    removable: true,
+    protection_reason: null,
+    requires_admin: !['shortcut', 'run_key'].includes(kind),
+    likely_needs_safemode: false,
+    parent_folder: null,
+    extra,
+    fingerprint: `fp-${id}`,
+  })
+  const findings: Finding[] = [
+    finding('target-0001', 'installed_app', 'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RogueBox', `${displayName} 2.3.1`, 100),
+    finding('target-0002', 'process', exe, 'RogueBox.exe (PID 9001)', 60),
+    finding('target-0003', 'service', 'RogueBoxSvc', 'RogueBox 更新服务 (RogueBoxSvc)', 60),
+    finding('target-0004', 'scheduled_task', '\\RogueBoxUpdater', '\\RogueBoxUpdater', 80),
+    finding('target-0005', 'run_key', 'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\RogueBox', 'RogueBox', 80),
+    finding('target-0006', 'wmi_subscription', 'RogueBoxFixFilter', 'RogueBoxFixFilter -> RogueBoxRepair.exe --reinstall', 70),
+    finding('target-0007', 'shortcut', shortcutPath, fileName, 100),
+    finding('target-0008', 'shortcut', 'C:\\Users\\Public\\Desktop\\RogueBox 导航.url', 'RogueBox 导航.url', 90),
+    finding('target-0009', 'program_directory', root, root, 60),
+    finding('target-0010', 'cache_installer', 'C:\\Users\\Alice\\Downloads\\RogueBox_Setup.exe', 'RogueBox_Setup.exe', 55, { source_candidate: true }),
+    finding('target-0011', 'registry_leftover', 'HKCU\\SOFTWARE\\RogueBox', 'HKCU\\SOFTWARE\\RogueBox', 45),
+  ]
+  const report: ScanReport = {
+    report_id: 'demo-target-report-0001',
+    schema_version: '1.0',
+    created_at: new Date().toISOString(),
+    hostname: 'DEMO-WIN11-VM',
+    is_admin: false,
+    is_safemode: false,
+    rule_packs: ['generic-target'],
+    findings,
+    warnings: [],
+    report_hash: 'demo-target-hash',
+  }
+  const profile: TargetProfile = {
+    display_name: displayName,
+    product_name: displayName,
+    company_name: 'RogueBox Software Ltd.',
+    signer_subject: null,
+    signer_status: 'NotSigned',
+    signer_thumbprint: null,
+    install_root: root,
+    exe_paths: [exe],
+    exe_names: ['roguebox.exe'],
+    tokens: ['roguebox'],
+    url_hosts: ['ads.roguebox.example'],
+    url_patterns: ['https://ads.roguebox.example/?src=promo'],
+    seed_paths: [shortcutPath],
+    installed_registry_keys: ['HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RogueBox'],
+    identity_confidence: 75,
+    identity_evidence: ['识别到目标可执行文件路径', `识别到安装目录: ${root}`, '匹配到已安装程序卸载项'],
+    quick_only: false,
+  }
+  return {
+    analysis_id: 'demo-target-analysis-0001',
+    created_at: new Date().toISOString(),
+    seed: { kind: 'shortcut', path: shortcutPath },
+    profile,
+    report,
+    source_candidates: [
+      {
+        kind: 'update_task',
+        target: '\\RogueBoxUpdater',
+        reason: '计划任务引用目标更新器/安装器，可能在清理后重建快捷方式或重新安装',
+        confidence: 70,
+        in_standard_plan: true,
+      },
+      {
+        kind: 'wmi_resurrection',
+        target: 'RogueBoxFixFilter',
+        reason: 'WMI 永久订阅可能在后台重建目标: RogueBoxRepair.exe --reinstall',
+        confidence: 75,
+        in_standard_plan: true,
+      },
+      {
+        kind: 'cache_installer',
+        target: 'C:\\Users\\Alice\\Downloads\\RogueBox_Setup.exe',
+        reason: '疑似安装源/缓存安装包（RogueBox_Setup.exe）',
+        confidence: 70,
+        in_standard_plan: true,
+      },
+      {
+        kind: 'same_publisher_app',
+        target: 'RogueBox Notes',
+        reason: '同发布者软件（C:\\Program Files\\RogueBox Notes），安装目录独立，默认不清理；如怀疑是捆绑源头可单独分析',
+        confidence: 40,
+        in_standard_plan: false,
+      },
+    ],
+    alternatives: [
+      {
+        label: 'RogueBox Notes',
+        detail: 'RogueBox Software Ltd. · C:\\Program Files\\RogueBox Notes',
+      },
+    ],
+    notes: ['未检测到有效 Authenticode 签名（状态: NotSigned）；目标可能为未签名/自签名软件，请核对识别结果后再确认清理。'],
+    quick_shortcut_only: false,
+  }
+}
+
+export async function previewTargetImmunization(
+  profile: TargetProfile,
+  mode: 'audit' | 'enforce',
+  applocker: boolean,
+  wdac: boolean,
+): Promise<ImmunizationPreview> {
+  if (isTauri()) {
+    return invoke<ImmunizationPreview>('preview_target_immunization', {
+      profile,
+      mode,
+      applocker,
+      wdac,
+    })
+  }
+  const enforcement = mode === 'audit' ? 'AuditOnly' : 'Enabled'
+  return {
+    mode,
+    applocker_xml: applocker
+      ? `<AppLockerPolicy Version="1">\n  <RuleCollection Type="Exe" EnforcementMode="${enforcement}">\n    <FilePathRule Action="Deny" Name="debundle 目标拦截路径: ${profile.install_root}\\*" />\n  </RuleCollection>\n</AppLockerPolicy>`
+      : null,
+    wdac_xml: wdac
+      ? `<SiPolicy PolicyType="Supplemental Policy">\n  <!-- ${mode === 'audit' ? 'Audit Mode' : 'Enforce Mode'} -->\n</SiPolicy>`
+      : null,
+    thumbprints: profile.signer_thumbprint ? [profile.signer_thumbprint] : [],
+    applied: false,
+    state_path: null,
+  }
+}
+
+export async function applyTargetImmunization(
+  profile: TargetProfile,
+  mode: 'audit' | 'enforce',
+  applocker: boolean,
+  wdac: boolean,
+  blockThumbprints: string[],
+): Promise<ImmunizationState> {
+  if (isTauri()) {
+    return invoke<ImmunizationState>('apply_target_immunization_cmd', {
+      profile,
+      mode,
+      applocker,
+      wdac,
+      blockThumbprints,
+    })
+  }
+  const slug = profile.display_name.replace(/[^A-Za-z0-9._-]+/g, '_')
+  return {
+    state_id: 'demo-target-imm-state',
+    created_at: new Date().toISOString(),
+    mode,
+    blocked_thumbprints: blockThumbprints,
+    applocker_xml_path: applocker ? `C:\\ProgramData\\debundle\\immunize\\applocker-target-${slug}.xml` : null,
+    applocker_applied: applocker,
+    wdac_xml_path: wdac ? `C:\\ProgramData\\debundle\\immunize\\wdac-target-${slug}.xml` : null,
+    wdac_applied: wdac,
+    rule_pack_id: `target-${slug}`,
+    active: true,
   }
 }
 

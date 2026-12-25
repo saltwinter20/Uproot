@@ -194,6 +194,51 @@ export interface ImmunizationState {
   active: boolean
 }
 
+export interface TargetProfile {
+  display_name: string
+  product_name: string | null
+  company_name: string | null
+  signer_subject: string | null
+  signer_status: string | null
+  signer_thumbprint: string | null
+  install_root: string | null
+  exe_paths: string[]
+  exe_names: string[]
+  tokens: string[]
+  url_hosts: string[]
+  url_patterns: string[]
+  seed_paths: string[]
+  installed_registry_keys: string[]
+  identity_confidence: number
+  identity_evidence: string[]
+  quick_only: boolean
+}
+
+export interface TargetCandidate {
+  label: string
+  detail: string
+}
+
+export interface SourceCandidate {
+  kind: string
+  target: string
+  reason: string
+  confidence: number
+  in_standard_plan: boolean
+}
+
+export interface TargetAnalysis {
+  analysis_id: string
+  created_at: string
+  seed: unknown
+  profile: TargetProfile
+  report: ScanReport
+  source_candidates: SourceCandidate[]
+  alternatives: TargetCandidate[]
+  notes: string[]
+  quick_shortcut_only: boolean
+}
+
 export interface SystemStatus {
   hostname: string
   is_admin: boolean

@@ -1,6 +1,7 @@
 use debundle_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
 use debundle_core::immunize::{
-    apply_immunization, extract_cert, generate_applocker_xml, generate_wdac_xml,
+    apply_immunization, apply_target_immunization, extract_cert, generate_applocker_xml,
+    generate_target_applocker_xml, generate_target_wdac_xml, generate_wdac_xml,
     normalize_and_validate_thumbprint, rollback_immunization, ApplyImmunizeOptions,
 };
 use debundle_core::model::{
@@ -14,6 +15,9 @@ use debundle_core::report::{read_json, write_json};
 use debundle_core::rules::load_rule_packs;
 use debundle_core::safemode::{cancel_safemode as core_cancel_safemode, prepare_safemode_stage};
 use debundle_core::scanner::scan_system;
+use debundle_core::target::{
+    analyze_target, scan_target, TargetAnalysis, TargetProfile, TargetSeed,
+};
 use debundle_core::verifier::verify_after_removal;
 use debundle_core::watch::inspect_recent_forensics;
 use serde::Serialize;
@@ -507,6 +511,88 @@ fn collect_forensic_events(since_minutes: u64) -> Result<Vec<ForensicEvent>, Str
     inspect_recent_forensics(adapter.as_ref(), &packs, since_minutes).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn analyze_target_cmd(path: String) -> Result<TargetAnalysis, String> {
+    let adapter = default_adapter();
+    let low = path.to_lowercase();
+    let seed = if low.ends_with(".lnk") || low.ends_with(".url") {
+        TargetSeed::Shortcut { path }
+    } else {
+        TargetSeed::Path { path }
+    };
+    analyze_target(adapter.as_ref(), seed).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_target_verify(previous: RemoveReport, profile: TargetProfile) -> Result<VerifyReport, String> {
+    let adapter = default_adapter();
+    let fresh = scan_target(adapter.as_ref(), &profile).map_err(|e| e.to_string())?;
+    Ok(verify_after_removal(&previous, &fresh))
+}
+
+#[tauri::command]
+fn preview_target_immunization(
+    profile: TargetProfile,
+    mode: String,
+    applocker: bool,
+    wdac: bool,
+) -> Result<ImmunizationPreview, String> {
+    let imm_mode = if mode == "enforce" {
+        ImmunizationMode::Enforce
+    } else {
+        ImmunizationMode::Audit
+    };
+    let applocker_xml = if applocker {
+        Some(generate_target_applocker_xml(&profile, imm_mode.clone()))
+    } else {
+        None
+    };
+    let wdac_xml = if wdac {
+        Some(generate_target_wdac_xml(&profile, imm_mode))
+    } else {
+        None
+    };
+    Ok(ImmunizationPreview {
+        mode,
+        applocker_xml,
+        wdac_xml,
+        thumbprints: profile.signer_thumbprint.clone().into_iter().collect(),
+        applied: false,
+        state_path: None,
+        used_uac_worker: false,
+    })
+}
+
+#[tauri::command]
+fn apply_target_immunization_cmd(
+    profile: TargetProfile,
+    mode: String,
+    applocker: bool,
+    wdac: bool,
+    block_thumbprints: Vec<String>,
+) -> Result<ImmunizationState, String> {
+    let adapter = default_adapter();
+    let out_dir = data_dir().join("immunize");
+    let imm_mode = if mode == "enforce" {
+        ImmunizationMode::Enforce
+    } else {
+        ImmunizationMode::Audit
+    };
+    apply_target_immunization(
+        adapter.as_ref(),
+        &profile,
+        &ApplyImmunizeOptions {
+            mode: imm_mode,
+            block_certs: block_thumbprints,
+            enable_applocker: applocker,
+            enable_wdac: wdac,
+            output_dir: out_dir,
+            dry_run: false,
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -525,6 +611,10 @@ pub fn run() {
             apply_immunization_cmd,
             rollback_immunization_cmd,
             collect_forensic_events,
+            analyze_target_cmd,
+            run_target_verify,
+            preview_target_immunization,
+            apply_target_immunization_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 应用失败");
