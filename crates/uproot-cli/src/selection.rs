@@ -1,6 +1,6 @@
 use crate::render;
 use anyhow::Result;
-use debundle_core::model::{Finding, ScanReport};
+use uproot_core::model::{Finding, ScanReport};
 
 /// Prompt the user to select removable findings from a scan report.
 /// Returns `Ok(None)` when the user cancels (Q or EOF).

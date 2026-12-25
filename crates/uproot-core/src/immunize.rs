@@ -61,7 +61,7 @@ pub fn generate_applocker_xml(pack: &RulePack, mode: ImmunizationMode) -> String
         let id = Uuid::new_v4();
         let pub_wc = xml_escape(&format!("*{}*", pub_pat));
         exe_rules.push_str(&format!(
-            r#"    <FilePublisherRule Id="{id}" Name="debundle 拦截发布者: {name}" Description="RulePack {pack_id}" UserOrGroupSid="S-1-1-0" Action="Deny">
+            r#"    <FilePublisherRule Id="{id}" Name="Uproot 拦截发布者: {name}" Description="RulePack {pack_id}" UserOrGroupSid="S-1-1-0" Action="Deny">
       <Conditions>
         <FilePublisherCondition PublisherName="{pub_wc}" ProductName="*" BinaryName="*">
           <BinaryVersionRange LowSection="*" HighSection="*" />
@@ -81,7 +81,7 @@ pub fn generate_applocker_xml(pack: &RulePack, mode: ImmunizationMode) -> String
         let clean = dir_pre.trim_matches('\\');
         let path_wc = xml_escape(&format!("*\\{}\\*", clean));
         exe_rules.push_str(&format!(
-            r#"    <FilePathRule Id="{id}" Name="debundle 拦截目录: {clean}" Description="RulePack {pack_id}" UserOrGroupSid="S-1-1-0" Action="Deny">
+            r#"    <FilePathRule Id="{id}" Name="Uproot 拦截目录: {clean}" Description="RulePack {pack_id}" UserOrGroupSid="S-1-1-0" Action="Deny">
       <Conditions><FilePathCondition Path="{path_wc}" /></Conditions>
     </FilePathRule>
 "#,
@@ -113,7 +113,7 @@ pub fn generate_wdac_xml(pack: &RulePack, mode: ImmunizationMode) -> String {
     for (idx, pub_pat) in pack.publishers.patterns.iter().enumerate() {
         let sid = format!("ID_DENY_SIGNER_{}", idx);
         signers.push_str(&format!(
-            r#"    <Signer ID="{sid}" Name="debundle deny {name}">
+            r#"    <Signer ID="{sid}" Name="uproot deny {name}">
       <CertPublisher Value="{name}" />
     </Signer>
 "#,
@@ -243,7 +243,7 @@ pub fn generate_target_applocker_xml(profile: &TargetProfile, mode: Immunization
         let id = Uuid::new_v4();
         let pub_wc = xml_escape(&format!("*{pat}*"));
         exe_rules.push_str(&format!(
-            r#"    <FilePublisherRule Id="{id}" Name="debundle 目标拦截发布者: {name}" Description="Target profile: {target_name}" UserOrGroupSid="S-1-1-0" Action="Deny">
+            r#"    <FilePublisherRule Id="{id}" Name="Uproot 目标拦截发布者: {name}" Description="Target profile: {target_name}" UserOrGroupSid="S-1-1-0" Action="Deny">
       <Conditions>
         <FilePublisherCondition PublisherName="{pub_wc}" ProductName="*" BinaryName="*">
           <BinaryVersionRange LowSection="*" HighSection="*" />
@@ -274,7 +274,7 @@ pub fn generate_target_applocker_xml(profile: &TargetProfile, mode: Immunization
     for path in path_rules {
         let id = Uuid::new_v4();
         exe_rules.push_str(&format!(
-            r#"    <FilePathRule Id="{id}" Name="debundle 目标拦截路径: {path}" Description="Target profile: {target_name}" UserOrGroupSid="S-1-1-0" Action="Deny">
+            r#"    <FilePathRule Id="{id}" Name="Uproot 目标拦截路径: {path}" Description="Target profile: {target_name}" UserOrGroupSid="S-1-1-0" Action="Deny">
       <Conditions><FilePathCondition Path="{path}" /></Conditions>
     </FilePathRule>
 "#,
@@ -306,7 +306,7 @@ pub fn generate_target_wdac_xml(profile: &TargetProfile, mode: ImmunizationMode)
     for (idx, pat) in patterns.iter().enumerate() {
         let sid = format!("ID_DENY_TARGET_SIGNER_{idx}");
         signers.push_str(&format!(
-            r#"    <Signer ID="{sid}" Name="debundle deny {name}">
+            r#"    <Signer ID="{sid}" Name="uproot deny {name}">
       <CertPublisher Value="{name}" />
     </Signer>
 "#,
@@ -394,7 +394,7 @@ pub fn apply_target_immunization(
     let mut wdac_applied = false;
     if !opts.dry_run {
         if !adapter.is_admin() {
-            anyhow::bail!("应用免疫策略需要管理员权限（可使用 --dry-run 仅生成预览 XML）");
+            anyhow::bail!("应用策略防护需要管理员权限（可使用 --dry-run 仅生成预览 XML）");
         }
         for tp in &thumbprints {
             adapter.block_cert_thumbprint(tp)?;
@@ -484,7 +484,7 @@ pub fn apply_immunization(
 
     if !opts.dry_run {
         if !adapter.is_admin() {
-            anyhow::bail!("应用免疫策略需要管理员权限（可使用 --dry-run 仅生成预览 XML）");
+            anyhow::bail!("应用策略防护需要管理员权限（可使用 --dry-run 仅生成预览 XML）");
         }
         for tp in &thumbprints {
             adapter.block_cert_thumbprint(tp)?;
@@ -531,7 +531,7 @@ pub fn rollback_immunization(
         return Ok(state);
     }
     if !adapter.is_admin() {
-        anyhow::bail!("回滚免疫策略需要管理员权限");
+        anyhow::bail!("回滚策略防护需要管理员权限");
     }
     for tp in &state.blocked_thumbprints {
         adapter.unblock_cert_thumbprint(tp)?;

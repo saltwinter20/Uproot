@@ -1,7 +1,7 @@
 [workspace]
 members = [
-    "crates/debundle-core",
-    "crates/debundle-cli",
+    "crates/uproot-core",
+    "crates/uproot-cli",
 ]
 exclude = ["apps/desktop/src-tauri"]
 resolver = "2"
@@ -11,4 +11,4 @@ version = "0.2.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
-authors = ["debundle contributors"]
+authors = ["saltwinter"]

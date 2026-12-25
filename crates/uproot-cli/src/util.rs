@@ -1,5 +1,5 @@
 use anyhow::Result;
-use debundle_core::model::ScanReport;
+use uproot_core::model::ScanReport;
 use std::path::{Path, PathBuf};
 
 pub fn is_yes(input: &str) -> bool {
@@ -46,7 +46,7 @@ pub fn resolve_ids(report: &ScanReport, raw_ids: Vec<String>) -> Result<Vec<Stri
     Ok(resolved)
 }
 
-/// Find the newest `manifest.json` under `./debundle-backups`.
+/// Find the newest `manifest.json` under `./uproot-backups`.
 pub fn find_latest_manifest() -> Result<PathBuf> {
     fn collect(dir: &Path, found: &mut Vec<(std::time::SystemTime, PathBuf)>) {
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -66,9 +66,9 @@ pub fn find_latest_manifest() -> Result<PathBuf> {
         }
     }
 
-    let root = Path::new("./debundle-backups");
+    let root = Path::new("./uproot-backups");
     if !root.exists() {
-        anyhow::bail!("未找到备份目录 ./debundle-backups；请用 --manifest 指定备份清单路径");
+        anyhow::bail!("未找到备份目录 ./uproot-backups；请用 --manifest 指定备份清单路径");
     }
     let mut found = Vec::new();
     collect(root, &mut found);
@@ -76,5 +76,5 @@ pub fn find_latest_manifest() -> Result<PathBuf> {
     found
         .pop()
         .map(|(_, path)| path)
-        .ok_or_else(|| anyhow::anyhow!("在 ./debundle-backups 下未找到 manifest.json；请用 --manifest 指定路径"))
+        .ok_or_else(|| anyhow::anyhow!("在 ./uproot-backups 下未找到 manifest.json；请用 --manifest 指定路径"))
 }

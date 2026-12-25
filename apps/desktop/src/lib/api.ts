@@ -13,7 +13,7 @@ import type {
   TargetAnalysis,
   TargetProfile,
   VerifyReport,
-} from '@/types/debundle'
+} from '@/types/uproot'
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
@@ -38,7 +38,7 @@ export async function listRulePacks(): Promise<RulePackSummary[]> {
   return [
     {
       id: 'qihoo-360',
-      name: 'Qihoo 360 Full Suite (360 全家桶)',
+      name: 'Qihoo 360 Full Suite',
       version: '0.2.0',
       description: '覆盖 360 安全卫士、浏览器、压缩、驱动大师、画报/多绘屏保、服务、驱动、计划任务与 WMI 订阅。',
       products_count: 7,
@@ -209,7 +209,7 @@ export async function executeCleanupPlan(
     plan_id: plan.plan_id,
     dry_run: dryRun,
     is_safemode: false,
-    backup_manifest_path: dryRun ? null : 'C:\\ProgramData\\debundle\\backups\\manifest.json',
+    backup_manifest_path: dryRun ? null : 'C:\\ProgramData\\uproot\\backups\\manifest.json',
     outcomes: plan.items.map((item) => ({
       finding_id: item.id,
       kind: item.kind,
@@ -222,7 +222,7 @@ export async function executeCleanupPlan(
       message: dryRun
         ? '[DRY-RUN] 仅预览，不会修改系统'
         : item.likely_needs_safemode
-          ? '被自保护驱动拦截，已加入安全模式待办队列'
+          ? '被占用/锁定拦截，已加入安全模式待办队列'
           : '已模拟清理并完成备份',
       backup_ref: dryRun ? null : 'manifest.json',
       timestamp: new Date().toISOString(),
@@ -265,7 +265,7 @@ export async function prepareSafeMode(
     return invoke('prepare_safemode', { previous, armBoot })
   }
   return {
-    staged_plan_path: 'C:\\ProgramData\\debundle\\safemode\\safemode-stage.json',
+    staged_plan_path: 'C:\\ProgramData\\uproot\\safemode\\safemode-stage.json',
     pending_count: previous.deferred_items.length,
     boot_entry_modified: armBoot,
   }
@@ -458,7 +458,7 @@ export async function previewTargetImmunization(
   return {
     mode,
     applocker_xml: applocker
-      ? `<AppLockerPolicy Version="1">\n  <RuleCollection Type="Exe" EnforcementMode="${enforcement}">\n    <FilePathRule Action="Deny" Name="debundle 目标拦截路径: ${profile.install_root}\\*" />\n  </RuleCollection>\n</AppLockerPolicy>`
+      ? `<AppLockerPolicy Version="1">\n  <RuleCollection Type="Exe" EnforcementMode="${enforcement}">\n    <FilePathRule Action="Deny" Name="Uproot 目标拦截路径: ${profile.install_root}\\*" />\n  </RuleCollection>\n</AppLockerPolicy>`
       : null,
     wdac_xml: wdac
       ? `<SiPolicy PolicyType="Supplemental Policy">\n  <!-- ${mode === 'audit' ? 'Audit Mode' : 'Enforce Mode'} -->\n</SiPolicy>`
@@ -491,9 +491,9 @@ export async function applyTargetImmunization(
     created_at: new Date().toISOString(),
     mode,
     blocked_thumbprints: blockThumbprints,
-    applocker_xml_path: applocker ? `C:\\ProgramData\\debundle\\immunize\\applocker-target-${slug}.xml` : null,
+    applocker_xml_path: applocker ? `C:\\ProgramData\\uproot\\immunize\\applocker-target-${slug}.xml` : null,
     applocker_applied: applocker,
-    wdac_xml_path: wdac ? `C:\\ProgramData\\debundle\\immunize\\wdac-target-${slug}.xml` : null,
+    wdac_xml_path: wdac ? `C:\\ProgramData\\uproot\\immunize\\wdac-target-${slug}.xml` : null,
     wdac_applied: wdac,
     rule_pack_id: `target-${slug}`,
     active: true,
@@ -543,9 +543,9 @@ export async function applyImmunization(
     created_at: new Date().toISOString(),
     mode,
     blocked_thumbprints: thumbprints,
-    applocker_xml_path: applocker ? 'C:\\ProgramData\\debundle\\immunize\\applocker-qihoo-360.xml' : null,
+    applocker_xml_path: applocker ? 'C:\\ProgramData\\uproot\\immunize\\applocker-qihoo-360.xml' : null,
     applocker_applied: applocker,
-    wdac_xml_path: wdac ? 'C:\\ProgramData\\debundle\\immunize\\wdac-qihoo-360.xml' : null,
+    wdac_xml_path: wdac ? 'C:\\ProgramData\\uproot\\immunize\\wdac-qihoo-360.xml' : null,
     wdac_applied: wdac,
     rule_pack_id: rulePackId,
     active: true,

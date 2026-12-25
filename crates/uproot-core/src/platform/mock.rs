@@ -589,7 +589,7 @@ impl SystemAdapter for MockSystemAdapter {
         let in_safemode = *self.is_safemode_flag.borrow();
         if !in_safemode && self.locked_targets.borrow().contains(target) {
             return Err(RemovalError::LockedOrAccessDenied(
-                "模拟自保护驱动拦截，建议转入安全模式处理".to_string(),
+                "模拟被占用/锁定拦截，建议转入安全模式处理".to_string(),
             ));
         }
 

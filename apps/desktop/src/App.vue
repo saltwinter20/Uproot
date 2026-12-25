@@ -58,7 +58,7 @@ import {
   type TargetAnalysis,
   type TargetProfile,
   type VerifyReport,
-} from '@/types/debundle'
+} from '@/types/uproot'
 
 type NavTab = 'target' | 'scan' | 'verify' | 'safemode' | 'immunize' | 'watch' | 'rules'
 
@@ -128,8 +128,8 @@ const navItems: { id: NavTab; label: string; icon: typeof ScanSearch }[] = [
   { id: 'scan', label: '扫描与清理', icon: ScanSearch },
   { id: 'verify', label: '重启复检', icon: CheckCircle2 },
   { id: 'safemode', label: '安全模式', icon: ShieldAlert },
-  { id: 'immunize', label: '可逆免疫', icon: ShieldCheck },
-  { id: 'watch', label: '复活溯源', icon: Activity },
+  { id: 'immunize', label: '策略防护', icon: ShieldCheck },
+  { id: 'watch', label: '变更溯源', icon: Activity },
   { id: 'rules', label: '规则包', icon: BookOpen },
 ]
 
@@ -338,7 +338,7 @@ async function handleTargetImmunizePreview() {
       true,
       true,
     )
-    showToast('已生成目标免疫策略预览')
+    showToast('已生成目标策略防护预览')
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
@@ -362,7 +362,7 @@ async function handleTargetImmunizeApply() {
       true,
       thumbprints,
     )
-    showToast('目标免疫策略已应用（支持一键回滚）')
+    showToast('目标策略防护已应用（支持一键回滚）')
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
@@ -479,7 +479,7 @@ async function handlePreviewImmunize() {
       immWdac.value,
       tps,
     )
-    showToast('已生成免疫策略 XML 预览')
+    showToast('已生成策略防护 XML 预览')
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
@@ -540,7 +540,7 @@ async function handleApplyImmunize() {
       immWdac.value,
       tps,
     )
-    showToast(`免疫策略已应用（模式: ${immMode.value}，支持随时一键回滚）`)
+    showToast(`策略防护已应用（模式: ${immMode.value}，支持随时一键回滚）`)
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
@@ -551,12 +551,12 @@ async function handleApplyImmunize() {
 async function handleRollbackImmunize() {
   const statePath =
     immunizationState.value?.applocker_xml_path?.replace(/[^\\\/]+$/, 'immunization-state.json') ??
-    'C:\\ProgramData\\debundle\\immunize\\immunization-state.json'
+    'C:\\ProgramData\\uproot\\immunize\\immunization-state.json'
   busy.value = true
   errorMsg.value = null
   try {
     immunizationState.value = await rollbackImmunization(statePath)
-    showToast('已一键回滚免疫策略')
+    showToast('已一键回滚策略防护')
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
@@ -619,10 +619,10 @@ onBeforeUnmount(() => {
     <!-- Sidebar -->
     <aside class="flex w-60 shrink-0 flex-col border-r bg-card">
       <div class="flex items-center gap-2.5 border-b px-5 py-4">
-        <img src="/favicon.png" alt="debundle icon" class="h-8 w-8 rounded-lg shadow-xs" />
+        <img src="/favicon.png" alt="Uproot icon" class="h-8 w-8 rounded-lg shadow-xs" />
         <div class="min-w-0">
-          <div class="truncate text-sm font-semibold tracking-tight">debundle</div>
-          <div class="truncate text-[11px] text-muted-foreground">全家桶根除工具 v0.2</div>
+          <div class="truncate text-sm font-semibold tracking-tight">Uproot</div>
+          <div class="truncate text-[11px] text-muted-foreground">卸载残留清理工具 v0.2</div>
         </div>
       </div>
 
@@ -735,7 +735,7 @@ onBeforeUnmount(() => {
                   :disabled="busy"
                   @click="handleTargetExample"
                 >
-                  使用示例：RogueBox 流氓软件
+                  使用示例：RogueBox 示例软件
                 </Button>
               </div>
             </div>
@@ -835,7 +835,7 @@ onBeforeUnmount(() => {
                     </Button>
                     <Button variant="outline" :disabled="busy" @click="handleTargetImmunizePreview">
                       <ShieldCheck class="h-4 w-4" />
-                      免疫策略预览
+                      策略防护预览
                     </Button>
                   </div>
                   <div v-if="targetDryReport" class="space-y-2 rounded-lg border bg-muted/30 p-3">
@@ -871,7 +871,7 @@ onBeforeUnmount(() => {
 
                 <Card v-if="targetImmPreview" class="space-y-3 p-5">
                   <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="text-sm font-semibold">可逆免疫策略预览</div>
+                    <div class="text-sm font-semibold">可逆策略防护预览</div>
                     <div class="flex items-center gap-2">
                       <Button
                         size="sm"
@@ -887,7 +887,7 @@ onBeforeUnmount(() => {
                       >
                         Enforce
                       </Button>
-                      <Button size="sm" :disabled="busy" @click="handleTargetImmunizeApply">应用免疫策略</Button>
+                      <Button size="sm" :disabled="busy" @click="handleTargetImmunizeApply">应用策略防护</Button>
                     </div>
                   </div>
                   <label
@@ -908,7 +908,7 @@ onBeforeUnmount(() => {
                   <Alert v-if="targetImmState" variant="success">
                     <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0" />
                     <span class="font-mono text-xs">
-                      免疫策略已应用 · 模式 {{ targetImmState.mode }} · AppLocker {{ targetImmState.applocker_applied }} · WDAC
+                      策略防护已应用 · 模式 {{ targetImmState.mode }} · AppLocker {{ targetImmState.applocker_applied }} · WDAC
                       {{ targetImmState.wdac_applied }}
                     </span>
                   </Alert>
@@ -962,8 +962,8 @@ onBeforeUnmount(() => {
             <AlertTriangle class="h-4 w-4 mt-0.5 shrink-0" />
             <div>
               当前处于浏览器预览模式，界面展示的是内置模拟数据；在 Windows 上运行 Tauri 客户端后将调用
-              <code class="rounded bg-muted px-1 py-0.5 text-xs">debundle-core</code> 扫描真实系统，并通过独立无 GUI 的
-              <code class="rounded bg-muted px-1 py-0.5 text-xs">debundle-cli.exe</code> 执行提权清理与安全模式任务。
+              <code class="rounded bg-muted px-1 py-0.5 text-xs">uproot-core</code> 扫描真实系统，并通过独立无 GUI 的
+              <code class="rounded bg-muted px-1 py-0.5 text-xs">uproot-cli.exe</code> 执行提权清理与安全模式任务。
             </div>
           </Alert>
 
@@ -1197,7 +1197,7 @@ onBeforeUnmount(() => {
               <div>
                 <h2 class="text-base font-semibold">重启后复检对比</h2>
                 <p class="text-sm text-muted-foreground mt-0.5">
-                  对比上次清理报告与当前系统实时扫描，精确区分「已清除 / 仍然存在 / 新出现复活 / 受保护保留」。
+                  对比上次清理报告与当前系统实时扫描，精确区分「已清除 / 仍然存在 / 新出现复现 / 受保护保留」。
                 </p>
               </div>
               <Button :disabled="busy" @click="handleVerify">
@@ -1210,7 +1210,7 @@ onBeforeUnmount(() => {
               <span>
                 {{
                   verifyReport.summary_clean
-                    ? '未发现残留或复活项，受保护数据已按预期保留。'
+                    ? '未发现残留或复现项，受保护数据已按预期保留。'
                     : '检测到仍存在或新出现的目标项，请检查以下明细。'
                 }}
               </span>
@@ -1246,7 +1246,7 @@ onBeforeUnmount(() => {
               <h2 class="text-base font-semibold">安全模式一次性编排（无 GUI 执行保障）</h2>
               <p class="text-sm text-muted-foreground mt-1">
                 Windows 最小安全模式下 WebView2 常无法启动。因此由本界面生成阶段任务，重启进入安全模式后由纯单文件
-                <code class="rounded bg-muted px-1 py-0.5 text-xs">debundle-cli.exe</code> 执行清理，并无论成败都会强制清除
+                <code class="rounded bg-muted px-1 py-0.5 text-xs">uproot-cli.exe</code> 执行清理，并无论成败都会强制清除
                 <code class="rounded bg-muted px-1 py-0.5 text-xs">safeboot</code> 标志以恢复正常启动。
               </p>
             </div>
@@ -1278,10 +1278,10 @@ onBeforeUnmount(() => {
         <template v-else-if="activeTab === 'immunize'">
           <Card class="p-6 space-y-4">
             <div>
-              <h2 class="text-base font-semibold">可逆长效免疫策略</h2>
+              <h2 class="text-base font-semibold">可逆策略防护（AppLocker / WDAC）</h2>
               <p class="text-sm text-muted-foreground mt-1">
                 默认使用 <strong>Audit（审计）</strong> 模式生成策略供核验，不硬编码未验证证书指纹。请先在 Windows 实机用
-                <code class="rounded bg-muted px-1 py-0.5 text-xs">debundle-cli immunize extract-cert</code> 提取真实指纹。
+                <code class="rounded bg-muted px-1 py-0.5 text-xs">uproot-cli immunize extract-cert</code> 提取真实指纹。
               </p>
             </div>
             <div class="grid grid-cols-2 gap-4 text-sm">
@@ -1347,11 +1347,11 @@ onBeforeUnmount(() => {
             <div class="flex flex-wrap gap-2">
               <Button variant="outline" :disabled="busy" @click="handlePreviewImmunize">生成策略 XML 预览</Button>
               <Button :variant="immMode === 'enforce' ? 'destructive' : 'default'" :disabled="busy" @click="handleApplyImmunize">
-                应用免疫策略 (UAC)
+                应用策略防护 (UAC)
               </Button>
               <Button variant="secondary" :disabled="busy" @click="handleRollbackImmunize">
                 <RotateCcw class="h-3.5 w-3.5" />
-                一键回滚免疫 (UAC)
+                一键回滚策略防护 (UAC)
               </Button>
             </div>
             <Alert v-if="immunizationState" :variant="immunizationState.active ? 'success' : 'default'">
@@ -1379,7 +1379,7 @@ onBeforeUnmount(() => {
           <Card class="p-6 space-y-4">
             <div class="flex items-center justify-between gap-4">
               <div>
-                <h2 class="text-base font-semibold">复活溯源与日志审计</h2>
+                <h2 class="text-base font-semibold">变更溯源与日志审计</h2>
                 <p class="text-sm text-muted-foreground mt-0.5">
                   检索 TaskScheduler 106、安全日志 4697/4698 与 Sysmon 记录，抓出创建桌面快捷方式或拉起安装器的父进程。
                 </p>
@@ -1408,7 +1408,7 @@ onBeforeUnmount(() => {
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
                     <Badge :variant="ev.suspicious_match ? 'destructive' : 'outline'">
-                      {{ ev.suspicious_match ? '可疑复活/捆绑' : '普通记录' }}
+                      {{ ev.suspicious_match ? '可疑复现/捆绑' : '普通记录' }}
                     </Badge>
                     <span class="font-mono font-medium">{{ ev.event_type }}</span>
                   </div>

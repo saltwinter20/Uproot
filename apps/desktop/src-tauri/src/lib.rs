@@ -1,25 +1,25 @@
-use debundle_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
-use debundle_core::immunize::{
+use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
+use uproot_core::immunize::{
     apply_immunization, apply_target_immunization, extract_cert, generate_applocker_xml,
     generate_target_applocker_xml, generate_target_wdac_xml, generate_wdac_xml,
     normalize_and_validate_thumbprint, rollback_immunization, ApplyImmunizeOptions,
 };
-use debundle_core::model::{
+use uproot_core::model::{
     CertInfo, CleanupPlan, Confidence, ForensicEvent, ImmunizationMode, ImmunizationState,
     RemoveReport, ScanReport, VerifyReport,
 };
-use debundle_core::planner::{build_plan, PlanOptions};
-use debundle_core::platform::default_adapter;
+use uproot_core::planner::{build_plan, PlanOptions};
+use uproot_core::platform::default_adapter;
 #[cfg(windows)]
-use debundle_core::report::{read_json, write_json};
-use debundle_core::rules::load_rule_packs;
-use debundle_core::safemode::{cancel_safemode as core_cancel_safemode, prepare_safemode_stage};
-use debundle_core::scanner::scan_system;
-use debundle_core::target::{
+use uproot_core::report::{read_json, write_json};
+use uproot_core::rules::load_rule_packs;
+use uproot_core::safemode::{cancel_safemode as core_cancel_safemode, prepare_safemode_stage};
+use uproot_core::scanner::scan_system;
+use uproot_core::target::{
     analyze_target, scan_target, TargetAnalysis, TargetProfile, TargetSeed,
 };
-use debundle_core::verifier::verify_after_removal;
-use debundle_core::watch::inspect_recent_forensics;
+use uproot_core::verifier::verify_after_removal;
+use uproot_core::watch::inspect_recent_forensics;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -70,21 +70,21 @@ fn data_dir() -> PathBuf {
     #[cfg(windows)]
     {
         if let Ok(pd) = std::env::var("ProgramData") {
-            return PathBuf::from(pd).join("debundle");
+            return PathBuf::from(pd).join("uproot");
         }
     }
-    std::env::temp_dir().join("debundle")
+    std::env::temp_dir().join("uproot")
 }
 
-/// Locates the bundled headless `debundle-cli.exe` sidecar next to the GUI binary.
+/// Locates the bundled headless `uproot-cli.exe` sidecar next to the GUI binary.
 fn locate_cli_sidecar() -> Option<PathBuf> {
     let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     let candidates = [
-        exe_dir.join("debundle-cli.exe"),
-        exe_dir.join("debundle-cli-x86_64-pc-windows-msvc.exe"),
-        exe_dir.join("debundle-cli-x86_64-pc-windows-gnu.exe"),
-        exe_dir.join("binaries").join("debundle-cli.exe"),
-        exe_dir.join("debundle-cli"),
+        exe_dir.join("uproot-cli.exe"),
+        exe_dir.join("uproot-cli-x86_64-pc-windows-msvc.exe"),
+        exe_dir.join("uproot-cli-x86_64-pc-windows-gnu.exe"),
+        exe_dir.join("binaries").join("uproot-cli.exe"),
+        exe_dir.join("uproot-cli"),
     ];
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -116,7 +116,7 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-/// Runs `debundle-cli.exe` via Windows UAC (`Start-Process -Verb RunAs -Wait -PassThru`)
+/// Runs `uproot-cli.exe` via Windows UAC (`Start-Process -Verb RunAs -Wait -PassThru`)
 /// using UTF-16LE Base64 `-EncodedCommand` and environment variables to prevent
 /// quoting or command-injection issues with Unicode/Chinese paths.
 #[cfg(windows)]
@@ -125,11 +125,11 @@ fn run_cli_elevated(cli_exe: &Path, args: &[String]) -> Result<(), String> {
     let script = r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
-$exe = $env:DEBUNDLE_CLI_EXE
-$argList = @(ConvertFrom-Json $env:DEBUNDLE_CLI_ARGS)
+$exe = $env:UPROOT_CLI_EXE
+$argList = @(ConvertFrom-Json $env:UPROOT_CLI_ARGS)
 $p = Start-Process -FilePath $exe -ArgumentList $argList -Verb RunAs -Wait -PassThru
 if ($null -eq $p) { throw 'UAC 提权进程启动失败或被取消' }
-if ($p.ExitCode -ne 0) { throw "debundle-cli 提权任务返回非零退出码: $($p.ExitCode)" }
+if ($p.ExitCode -ne 0) { throw "uproot-cli 提权任务返回非零退出码: $($p.ExitCode)" }
 "#;
     let mut utf16 = Vec::with_capacity(script.len() * 2);
     for u in script.encode_utf16() {
@@ -145,8 +145,8 @@ if ($p.ExitCode -ne 0) { throw "debundle-cli 提权任务返回非零退出码: 
             "-EncodedCommand",
             &encoded,
         ])
-        .env("DEBUNDLE_CLI_EXE", cli_exe)
-        .env("DEBUNDLE_CLI_ARGS", args_json)
+        .env("UPROOT_CLI_EXE", cli_exe)
+        .env("UPROOT_CLI_ARGS", args_json)
         .output()
         .map_err(|e| format!("无法启动 PowerShell UAC 提权桥接: {}", e))?;
 
@@ -237,12 +237,12 @@ fn execute_cleanup_plan(plan: CleanupPlan, dry_run: bool) -> Result<RemoveReport
     let backup_root = base.join("backups");
 
     // Least privilege: when executing real destructive cleanup on Windows without
-    // admin rights, spawn `debundle-cli.exe` via UAC elevation instead of elevating
+    // admin rights, spawn `uproot-cli.exe` via UAC elevation instead of elevating
     // the entire WebView2 UI process.
     #[cfg(windows)]
     if !dry_run && !adapter.is_admin() {
         let cli_exe = locate_cli_sidecar().ok_or_else(|| {
-            "未找到 debundle-cli.exe sidecar，无法发起 UAC 提权清理（请以管理员运行或确保 sidecar 位于同目录）"
+            "未找到 uproot-cli.exe sidecar，无法发起 UAC 提权清理（请以管理员运行或确保 sidecar 位于同目录）"
                 .to_string()
         })?;
         let jobs_dir = base.join("jobs");
@@ -280,7 +280,7 @@ fn restore_backup(manifest_path: String) -> Result<usize, String> {
     #[cfg(windows)]
     if !adapter.is_admin() {
         let cli_exe = locate_cli_sidecar()
-            .ok_or_else(|| "未找到 debundle-cli.exe，无法发起 UAC 提权还原".to_string())?;
+            .ok_or_else(|| "未找到 uproot-cli.exe，无法发起 UAC 提权还原".to_string())?;
         let args = vec![
             "restore".to_string(),
             "--manifest".to_string(),
@@ -309,7 +309,7 @@ fn prepare_safemode(
     let adapter = default_adapter();
     let base = data_dir();
     let stage_dir = base.join("safemode");
-    let cli_exe = locate_cli_sidecar().unwrap_or_else(|| PathBuf::from("debundle-cli.exe"));
+    let cli_exe = locate_cli_sidecar().unwrap_or_else(|| PathBuf::from("uproot-cli.exe"));
 
     #[cfg(windows)]
     if arm_boot && !adapter.is_admin() {
@@ -432,7 +432,7 @@ fn apply_immunization_cmd(
     #[cfg(windows)]
     if !adapter.is_admin() {
         let cli_exe = locate_cli_sidecar()
-            .ok_or_else(|| "未找到 debundle-cli.exe，无法发起 UAC 提权应用免疫策略".to_string())?;
+            .ok_or_else(|| "未找到 uproot-cli.exe，无法发起 UAC 提权应用策略防护".to_string())?;
         let mut args = vec![
             "immunize".to_string(),
             "apply".to_string(),
@@ -490,7 +490,7 @@ fn rollback_immunization_cmd(state_path: String) -> Result<ImmunizationState, St
     #[cfg(windows)]
     if !adapter.is_admin() {
         let cli_exe = locate_cli_sidecar()
-            .ok_or_else(|| "未找到 debundle-cli.exe，无法发起 UAC 提权回滚免疫策略".to_string())?;
+            .ok_or_else(|| "未找到 uproot-cli.exe，无法发起 UAC 提权回滚策略防护".to_string())?;
         let args = vec![
             "immunize".to_string(),
             "rollback".to_string(),

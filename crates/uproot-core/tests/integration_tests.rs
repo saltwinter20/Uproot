@@ -1,24 +1,24 @@
-use debundle_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
-use debundle_core::immunize::{
+use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
+use uproot_core::immunize::{
     apply_immunization, apply_target_immunization, generate_applocker_xml,
     generate_target_applocker_xml, generate_target_wdac_xml, generate_wdac_xml,
     normalize_and_validate_thumbprint, rollback_immunization, ApplyImmunizeOptions,
 };
-use debundle_core::model::{
+use uproot_core::model::{
     ActionStatus, ArtifactKind, Confidence, ImmunizationMode, ProtectionReason, VerifyStatus,
 };
-use debundle_core::planner::{build_plan, verify_plan_integrity, PlanOptions};
-use debundle_core::platform::mock::MockSystemAdapter;
-use debundle_core::platform::SystemAdapter;
-use debundle_core::rules::RulePack;
-use debundle_core::safemode::{prepare_safemode_stage, run_safemode_stage};
-use debundle_core::scanner::scan_system;
-use debundle_core::target::{
+use uproot_core::planner::{build_plan, verify_plan_integrity, PlanOptions};
+use uproot_core::platform::mock::MockSystemAdapter;
+use uproot_core::platform::SystemAdapter;
+use uproot_core::rules::RulePack;
+use uproot_core::safemode::{prepare_safemode_stage, run_safemode_stage};
+use uproot_core::scanner::scan_system;
+use uproot_core::target::{
     analyze_target, classify_target_events, default_selection_for_strength, scan_target,
     PlanStrength, TargetSeed,
 };
-use debundle_core::verifier::verify_after_removal;
-use debundle_core::watch::inspect_recent_forensics;
+use uproot_core::verifier::verify_after_removal;
+use uproot_core::watch::inspect_recent_forensics;
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -166,7 +166,7 @@ fn test_plan_integrity_covers_uninstall_cmd_and_options() {
 fn test_planner_blocks_parent_dir_containing_protected_browser_data() {
     let adapter = MockSystemAdapter::empty();
     adapter.snapshot.borrow_mut().directories.push(
-        debundle_core::platform::DirectoryRecord {
+        uproot_core::platform::DirectoryRecord {
             path: "C:\\Users\\Alice\\AppData\\Roaming\\360se6".to_string(),
             size_bytes: Some(500_000),
             has_uninstaller: false,
@@ -174,7 +174,7 @@ fn test_planner_blocks_parent_dir_containing_protected_browser_data() {
         },
     );
     adapter.snapshot.borrow_mut().directories.push(
-        debundle_core::platform::DirectoryRecord {
+        uproot_core::platform::DirectoryRecord {
             path: "C:\\Users\\Alice\\AppData\\Roaming\\360se6\\User Data\\Default".to_string(),
             size_bytes: Some(50_000),
             has_uninstaller: false,
@@ -250,7 +250,7 @@ fn test_full_lifecycle_execute_safemode_verify_and_restore() {
         &adapter,
         &rem_rep,
         &stage_dir,
-        "C:\\tools\\debundle-cli.exe",
+        "C:\\tools\\uproot-cli.exe",
         true,
     )
     .unwrap();
@@ -316,7 +316,7 @@ fn test_verify_detects_newly_appeared_resurrection() {
 
     // Simulate a third-party bundler recreating a 360 shortcut after reboot
     adapter.snapshot.borrow_mut().shortcuts.push(
-        debundle_core::platform::ShortcutRecord {
+        uproot_core::platform::ShortcutRecord {
             path: "C:\\Users\\Alice\\Desktop\\360浏览器极速体验.lnk".to_string(),
             target_path: Some("https://se.360.cn/?promo=bundler".to_string()),
             arguments: None,
@@ -432,7 +432,7 @@ cache_installer_regexes = ["^acme.*setup\\.exe$"]
     let pack = RulePack::from_toml_str(custom_toml).unwrap();
     let adapter = MockSystemAdapter::empty();
     adapter.snapshot.borrow_mut().shortcuts.push(
-        debundle_core::platform::ShortcutRecord {
+        uproot_core::platform::ShortcutRecord {
             path: "C:\\Users\\Alice\\Desktop\\Acme.url".to_string(),
             target_path: Some("https://acme-promo.example/?id=1".to_string()),
             arguments: None,

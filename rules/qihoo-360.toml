@@ -8,15 +8,15 @@
 #    names, task paths, and shortcut targets.
 # 3. `blocked_thumbprints` is intentionally EMPTY by default.
 #    Never hardcode unverified certificate thumbprints. Use:
-#      debundle immunize extract-cert <path-to-signed-exe-or-sys>
+#      uproot-cli immunize extract-cert <path-to-signed-exe-or-sys>
 #    on your target Windows VM to inspect & add real thumbprints you verify.
 
 [meta]
 id = "qihoo-360"
-name = "Qihoo 360 Full Suite (360 全家桶)"
+name = "Qihoo 360 Full Suite"
 version = "0.1.0"
 description = "Rules covering 360 Safe, 360 Browser/Chrome/ChromeX, 360 Zip, Driver Master, Huabao/Duohui screensaver, Wallpaper, Software Manager, and known persistence/driver layers."
-homepage = "https://github.com/example/debundle"
+homepage = "https://github.com/saltwinter20/Uproot"
 
 # Verified publisher substrings checked against Authenticode Signer Subject.
 [publishers]

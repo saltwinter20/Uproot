@@ -25,7 +25,7 @@ impl WindowsAdapter {
 
     fn clear_safemode_run_once(&self) -> Result<()> {
         run_ps(
-            "Remove-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce' -Name '*debundle_safemode' -ErrorAction SilentlyContinue",
+            "Remove-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce' -Name '*uproot_safemode' -ErrorAction SilentlyContinue",
             &[],
         )?;
         Ok(())
@@ -51,7 +51,7 @@ fn run_ps_opts(script: &str, envs: &[(&str, &str)], stream_stderr: bool) -> Resu
         "\u{FEFF}[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\r\n$ErrorActionPreference = 'Stop'\r\n{}\r\n",
         script
     );
-    let tmp_path = std::env::temp_dir().join(format!("debundle-ps-{}.ps1", uuid::Uuid::new_v4()));
+    let tmp_path = std::env::temp_dir().join(format!("uproot-ps-{}.ps1", uuid::Uuid::new_v4()));
     fs::write(&tmp_path, wrapped.as_bytes()).context("无法写入临时 PowerShell 脚本")?;
 
     let mut cmd = Command::new("powershell.exe");
@@ -165,7 +165,7 @@ const COLLECT_SNAPSHOT_PS: &str = r#"
 $warnings = New-Object System.Collections.ArrayList
 $signerCache = @{}
 function Write-ProgressLog([string]$msg) {
-    [Console]::Error.WriteLine("[debundle] $msg")
+    [Console]::Error.WriteLine("[uproot] $msg")
 }
 function Get-SignerSafe([string]$p) {
     if ([string]::IsNullOrWhiteSpace($p)) { return $null }
@@ -550,8 +550,8 @@ impl SystemAdapter for WindowsAdapter {
 
     fn create_restore_point(&self, description: &str) -> Result<bool> {
         let res = run_ps(
-            "Checkpoint-Computer -Description $env:DEBUNDLE_DESC -RestorePointType 'APPLICATION_UNINSTALL' -ErrorAction Stop; 'OK'",
-            &[("DEBUNDLE_DESC", description)],
+            "Checkpoint-Computer -Description $env:UPROOT_DESC -RestorePointType 'APPLICATION_UNINSTALL' -ErrorAction Stop; 'OK'",
+            &[("UPROOT_DESC", description)],
         );
         Ok(res.is_ok())
     }
@@ -568,18 +568,18 @@ impl SystemAdapter for WindowsAdapter {
             ArtifactKind::ScheduledTask => {
                 let out_file = backup_dir.join(format!("{}.xml", stem));
                 let script = r#"
-$full = $env:DEBUNDLE_TARGET
+$full = $env:UPROOT_TARGET
 $idx = $full.LastIndexOf('\')
 $tp = $full.Substring(0, $idx + 1)
 $tn = $full.Substring($idx + 1)
 $xml = Export-ScheduledTask -TaskPath $tp -TaskName $tn -ErrorAction Stop
-Set-Content -LiteralPath $env:DEBUNDLE_OUT -Value $xml -Encoding UTF8
+Set-Content -LiteralPath $env:UPROOT_OUT -Value $xml -Encoding UTF8
 "#;
                 run_ps(
                     script,
                     &[
-                        ("DEBUNDLE_TARGET", target),
-                        ("DEBUNDLE_OUT", &out_file.display().to_string()),
+                        ("UPROOT_TARGET", target),
+                        ("UPROOT_OUT", &out_file.display().to_string()),
                     ],
                 )?;
                 Ok(Some(out_file.display().to_string()))
@@ -660,14 +660,14 @@ Set-Content -LiteralPath $env:DEBUNDLE_OUT -Value $xml -Encoding UTF8
             }
             ArtifactKind::ScheduledTask => {
                 let script = r#"
-$full = $env:DEBUNDLE_TARGET
+$full = $env:UPROOT_TARGET
 $idx = $full.LastIndexOf('\')
 $tp = $full.Substring(0, $idx + 1)
 $tn = $full.Substring($idx + 1)
-$xml = Get-Content -LiteralPath $env:DEBUNDLE_BAK -Raw
+$xml = Get-Content -LiteralPath $env:UPROOT_BAK -Raw
 Register-ScheduledTask -TaskPath $tp -TaskName $tn -Xml $xml -Force | Out-Null
 "#;
-                run_ps(script, &[("DEBUNDLE_TARGET", target), ("DEBUNDLE_BAK", bf)])?;
+                run_ps(script, &[("UPROOT_TARGET", target), ("UPROOT_BAK", bf)])?;
             }
             ArtifactKind::Shortcut | ArtifactKind::StartupFile => {
                 let _ = fs::copy(bf, target)?;
@@ -690,13 +690,13 @@ Register-ScheduledTask -TaskPath $tp -TaskName $tn -Xml $xml -Force | Out-Null
             )),
             ArtifactKind::ScheduledTask => {
                 let script = r#"
-$full = $env:DEBUNDLE_TARGET
+$full = $env:UPROOT_TARGET
 $idx = $full.LastIndexOf('\')
 $tp = $full.Substring(0, $idx + 1)
 $tn = $full.Substring($idx + 1)
 Unregister-ScheduledTask -TaskPath $tp -TaskName $tn -Confirm:$false -ErrorAction Stop
 "#;
-                match run_ps(script, &[("DEBUNDLE_TARGET", target)]) {
+                match run_ps(script, &[("UPROOT_TARGET", target)]) {
                     Ok(_) => Ok("已删除计划任务".to_string()),
                     Err(e) => {
                         let msg = e.to_string();
@@ -716,7 +716,7 @@ Unregister-ScheduledTask -TaskPath $tp -TaskName $tn -Confirm:$false -ErrorActio
                 // wildcard match on consumer names (could remove unrelated WMI
                 // subscriptions), and surface failures instead of claiming success.
                 let script = r#"
-$name = $env:DEBUNDLE_TARGET
+$name = $env:UPROOT_TARGET
 $bindings = @(Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding | Where-Object { $_.Filter.Name -eq $name })
 $consumerNames = @($bindings | ForEach-Object { $_.Consumer.Name } | Where-Object { $_ } | Select-Object -Unique)
 foreach ($b in $bindings) { $b | Remove-CimInstance -ErrorAction Stop }
@@ -725,19 +725,19 @@ foreach ($cn in $consumerNames) {
 }
 Get-CimInstance -Namespace root\subscription -ClassName __EventFilter | Where-Object { $_.Name -eq $name } | Remove-CimInstance -ErrorAction Stop
 "#;
-                run_ps(script, &[("DEBUNDLE_TARGET", target)])
+                run_ps(script, &[("UPROOT_TARGET", target)])
                     .map(|_| "已清除 WMI 永久事件订阅".to_string())
                     .map_err(|e| RemovalError::Other(e.to_string()))
             }
             ArtifactKind::RunKey => {
                 let script = r#"
-$full = $env:DEBUNDLE_TARGET
+$full = $env:UPROOT_TARGET
 $idx = $full.LastIndexOf('\')
 $key = $full.Substring(0, $idx) -replace '^HKLM\\', 'HKLM:\' -replace '^HKCU\\', 'HKCU:\'
 $val = $full.Substring($idx + 1)
 Remove-ItemProperty -Path $key -Name $val -ErrorAction Stop
 "#;
-                match run_ps(script, &[("DEBUNDLE_TARGET", target)]) {
+                match run_ps(script, &[("UPROOT_TARGET", target)]) {
                     Ok(_) => Ok("已删除注册表自启项".to_string()),
                     Err(e) => Err(RemovalError::Other(e.to_string())),
                 }
@@ -767,7 +767,7 @@ Remove-ItemProperty -Path $key -Name $val -ErrorAction Stop
             }
             ArtifactKind::Process => {
                 let script = r#"
-$t = $env:DEBUNDLE_TARGET
+$t = $env:UPROOT_TARGET
 if ($t -match '^(\d+):(.+)$') {
     $targetPid = [int]$matches[1]
     $expectedName = $matches[2].Trim()
@@ -783,7 +783,7 @@ if ($t -match '^(\d+):(.+)$') {
     }
 }
 "#;
-                match run_ps(script, &[("DEBUNDLE_TARGET", target)]) {
+                match run_ps(script, &[("UPROOT_TARGET", target)]) {
                     Ok(_) => Ok("已终止目标进程".to_string()),
                     Err(e) => {
                         let msg = e.to_string();
@@ -799,8 +799,8 @@ if ($t -match '^(\d+):(.+)$') {
                 if run_uninstallers {
                     if let Some(ucmd) = uninstall_cmd {
                         let _ = run_ps(
-                            "Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', $env:DEBUNDLE_UNINST) -Wait -NoNewWindow",
-                            &[("DEBUNDLE_UNINST", ucmd)],
+                            "Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', $env:UPROOT_UNINST) -Wait -NoNewWindow",
+                            &[("UPROOT_UNINST", ucmd)],
                         );
                         return Ok("已调用官方卸载程序".to_string());
                     }
@@ -887,8 +887,8 @@ if ($t -match '^(\d+):(.+)$') {
         // the machine can never be left with safeboot armed and no executor.
         // Prefix `*` ensures Windows executes the RunOnce entry even in Safe Mode!
         run_ps(
-            "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce' -Name '*debundle_safemode' -Value $env:DEBUNDLE_RESUME -Force",
-            &[("DEBUNDLE_RESUME", resume_command)],
+            "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce' -Name '*uproot_safemode' -Value $env:UPROOT_RESUME -Force",
+            &[("UPROOT_RESUME", resume_command)],
         )
         .context("写入一次性安全模式 RunOnce 启动项失败，未修改启动配置")?;
 
@@ -932,10 +932,10 @@ if ($t -match '^(\d+):(.+)$') {
 
     fn extract_cert_info(&self, file_path: &str) -> Result<CertInfo> {
         let script = r#"
-$sig = Get-AuthenticodeSignature -LiteralPath $env:DEBUNDLE_FILE -ErrorAction Stop
+$sig = Get-AuthenticodeSignature -LiteralPath $env:UPROOT_FILE -ErrorAction Stop
 $c = $sig.SignerCertificate
 @{
-    path = $env:DEBUNDLE_FILE
+    path = $env:UPROOT_FILE
     status = [string]$sig.Status
     subject = if ($c) { [string]$c.Subject } else { '' }
     issuer = if ($c) { [string]$c.Issuer } else { '' }
@@ -944,13 +944,13 @@ $c = $sig.SignerCertificate
     not_after = if ($c) { $c.NotAfter.ToString('o') } else { $null }
 } | ConvertTo-Json -Compress
 "#;
-        let out = run_ps(script, &[("DEBUNDLE_FILE", file_path)])?;
+        let out = run_ps(script, &[("UPROOT_FILE", file_path)])?;
         Ok(serde_json::from_str(&out)?)
     }
 
     fn block_cert_thumbprint(&self, thumbprint: &str) -> Result<()> {
         let script = r#"
-$tp = $env:DEBUNDLE_TP.ToUpper().Replace(' ','')
+$tp = $env:UPROOT_TP.ToUpper().Replace(' ','')
 $found = $null
 foreach ($loc in @('LocalMachine','CurrentUser')) {
     foreach ($storeName in @('My','TrustedPublisher','CA','Root')) {
@@ -972,29 +972,29 @@ $deny.Open('ReadWrite')
 $deny.Add($found)
 $deny.Close()
 "#;
-        run_ps(script, &[("DEBUNDLE_TP", thumbprint)])?;
+        run_ps(script, &[("UPROOT_TP", thumbprint)])?;
         Ok(())
     }
 
     fn unblock_cert_thumbprint(&self, thumbprint: &str) -> Result<()> {
         let script = r#"
-$tp = $env:DEBUNDLE_TP.ToUpper().Replace(' ','')
+$tp = $env:UPROOT_TP.ToUpper().Replace(' ','')
 $deny = New-Object System.Security.Cryptography.X509Certificates.X509Store('Disallowed', 'LocalMachine')
 $deny.Open('ReadWrite')
 $matches = $deny.Certificates | Where-Object { $_.Thumbprint.ToUpper() -eq $tp }
 foreach ($m in $matches) { $deny.Remove($m) }
 $deny.Close()
 "#;
-        run_ps(script, &[("DEBUNDLE_TP", thumbprint)])?;
+        run_ps(script, &[("UPROOT_TP", thumbprint)])?;
         Ok(())
     }
 
     fn apply_applocker_policy(&self, xml_path: &str, _mode: ImmunizationMode) -> Result<()> {
         let script = r#"
 Import-Module AppLocker -ErrorAction Stop
-Set-AppLockerPolicy -XmlPolicy $env:DEBUNDLE_XML -Merge -ErrorAction Stop
+Set-AppLockerPolicy -XmlPolicy $env:UPROOT_XML -Merge -ErrorAction Stop
 "#;
-        run_ps(script, &[("DEBUNDLE_XML", xml_path)])?;
+        run_ps(script, &[("UPROOT_XML", xml_path)])?;
         Ok(())
     }
 
@@ -1014,22 +1014,22 @@ Remove-Item $tmp -Force -ErrorAction SilentlyContinue
     fn apply_wdac_policy(&self, xml_path: &str, _mode: ImmunizationMode) -> Result<()> {
         let script = r#"
 Import-Module ConfigCI -ErrorAction Stop
-$cip = Join-Path $env:TEMP 'debundle-wdac.cip'
-ConvertFrom-CIPolicy -XmlFilePath $env:DEBUNDLE_XML -BinaryFilePath $cip -ErrorAction Stop | Out-Null
-$dest = Join-Path $env:SystemRoot 'System32\CodeIntegrity\CiPolicies\Active\debundle-360.cip'
+$cip = Join-Path $env:TEMP 'uproot-wdac.cip'
+ConvertFrom-CIPolicy -XmlFilePath $env:UPROOT_XML -BinaryFilePath $cip -ErrorAction Stop | Out-Null
+$dest = Join-Path $env:SystemRoot 'System32\CodeIntegrity\CiPolicies\Active\uproot-policy.cip'
 New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
 Copy-Item -LiteralPath $cip -Destination $dest -Force
 if (Get-Command citool.exe -ErrorAction SilentlyContinue) {
     citool.exe --refresh | Out-Null
 }
 "#;
-        run_ps(script, &[("DEBUNDLE_XML", xml_path)])?;
+        run_ps(script, &[("UPROOT_XML", xml_path)])?;
         Ok(())
     }
 
     fn clear_wdac_policy(&self, _state: &ImmunizationState) -> Result<()> {
         let script = r#"
-$dest = Join-Path $env:SystemRoot 'System32\CodeIntegrity\CiPolicies\Active\debundle-360.cip'
+$dest = Join-Path $env:SystemRoot 'System32\CodeIntegrity\CiPolicies\Active\uproot-policy.cip'
 if (Test-Path $dest) { Remove-Item -LiteralPath $dest -Force }
 if (Get-Command citool.exe -ErrorAction SilentlyContinue) {
     citool.exe --refresh | Out-Null
@@ -1042,7 +1042,7 @@ if (Get-Command citool.exe -ErrorAction SilentlyContinue) {
     fn collect_forensic_events(&self, since_minutes: u64) -> Result<Vec<ForensicEvent>> {
         let mins = since_minutes.to_string();
         let script = r#"
-$since = (Get-Date).AddMinutes(-[int]$env:DEBUNDLE_MINS)
+$since = (Get-Date).AddMinutes(-[int]$env:UPROOT_MINS)
 $events = @()
 # Try Task Scheduler Operational (106 = Task registered)
 try {
@@ -1089,7 +1089,7 @@ try {
 } catch {}
 $events | ConvertTo-Json -Depth 4 -Compress
 "#;
-        let out = run_ps(script, &[("DEBUNDLE_MINS", &mins)])?;
+        let out = run_ps(script, &[("UPROOT_MINS", &mins)])?;
         if out.trim().is_empty() || out.trim() == "null" {
             return Ok(Vec::new());
         }
@@ -1187,7 +1187,7 @@ $events | ConvertTo-Json -Depth 4 -Compress
 
     fn inspect_path(&self, path: &str) -> Result<PathInspection> {
         let script = r#"
-$inputPath = $env:DEBUNDLE_PATH
+$inputPath = $env:UPROOT_PATH
 $res = @{
     input_path = [string]$inputPath
     exists = $false
@@ -1264,7 +1264,7 @@ if ($inputPath -and (Test-Path -LiteralPath $inputPath)) {
 }
 $res | ConvertTo-Json -Compress
 "#;
-        let out = run_ps(script, &[("DEBUNDLE_PATH", path)])?;
+        let out = run_ps(script, &[("UPROOT_PATH", path)])?;
         Ok(serde_json::from_str(&out).unwrap_or_else(|_| PathInspection {
             input_path: path.to_string(),
             ..Default::default()
@@ -1274,7 +1274,7 @@ $res | ConvertTo-Json -Compress
     fn find_installer_candidates(&self, hints: &SearchHints) -> Result<Vec<CacheInstallerRecord>> {
         let tokens = hints.tokens.join("|");
         let script = r#"
-$tokens = @($env:DEBUNDLE_TOKENS -split '\|' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_.Length -ge 3 })
+$tokens = @($env:UPROOT_TOKENS -split '\|' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_.Length -ge 3 })
 if ($tokens.Count -eq 0) { '[]'; exit 0 }
 $roots = @($env:TEMP, (Join-Path $env:LOCALAPPDATA 'Temp'), (Join-Path $env:USERPROFILE 'Downloads'), $env:ProgramData) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
 $out = @()
@@ -1297,7 +1297,7 @@ foreach ($root in $roots) {
 }
 ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
 "#;
-        let out = run_ps(script, &[("DEBUNDLE_TOKENS", &tokens)])?;
+        let out = run_ps(script, &[("UPROOT_TOKENS", &tokens)])?;
         if out.trim().is_empty() || out.trim() == "null" {
             return Ok(Vec::new());
         }
@@ -1311,7 +1311,7 @@ ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
     fn find_registry_leftovers(&self, hints: &SearchHints) -> Result<Vec<RegistryLeftoverRecord>> {
         let tokens = hints.tokens.join("|");
         let script = r#"
-$tokens = @($env:DEBUNDLE_TOKENS -split '\|' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_.Length -ge 3 })
+$tokens = @($env:UPROOT_TOKENS -split '\|' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_.Length -ge 3 })
 if ($tokens.Count -eq 0) { '[]'; exit 0 }
 $out = @()
 $roots = @('HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\SOFTWARE')
@@ -1336,7 +1336,7 @@ foreach ($r in $roots) {
 }
 ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
 "#;
-        let out = run_ps(script, &[("DEBUNDLE_TOKENS", &tokens)])?;
+        let out = run_ps(script, &[("UPROOT_TOKENS", &tokens)])?;
         if out.trim().is_empty() || out.trim() == "null" {
             return Ok(Vec::new());
         }

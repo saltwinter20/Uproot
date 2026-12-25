@@ -1,36 +1,36 @@
 use crate::{render, selection, util};
 use anyhow::Result;
-use debundle_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
-use debundle_core::immunize::{
+use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
+use uproot_core::immunize::{
     apply_immunization, apply_target_immunization, extract_cert, rollback_immunization,
     ApplyImmunizeOptions,
 };
-use debundle_core::model::{
+use uproot_core::model::{
     ActionStatus, CleanupPlan, Finding, ImmunizationMode, RemoveReport, ScanReport,
 };
-use debundle_core::planner::{build_plan, verify_plan_integrity, PlanOptions};
-use debundle_core::platform::SystemAdapter;
-use debundle_core::report::{read_json, write_json};
-use debundle_core::rules::RulePack;
-use debundle_core::safemode::{cancel_safemode, prepare_safemode_stage};
-use debundle_core::scanner::scan_system;
-use debundle_core::target::{
+use uproot_core::planner::{build_plan, verify_plan_integrity, PlanOptions};
+use uproot_core::platform::SystemAdapter;
+use uproot_core::report::{read_json, write_json};
+use uproot_core::rules::RulePack;
+use uproot_core::safemode::{cancel_safemode, prepare_safemode_stage};
+use uproot_core::scanner::scan_system;
+use uproot_core::target::{
     analyze_target, classify_target_events, default_selection_for_strength, scan_target,
     PlanStrength, TargetAnalysis, TargetSeed,
 };
-use debundle_core::verifier::verify_after_removal;
-use debundle_core::watch::{inspect_recent_forensics, monitor_live};
+use uproot_core::verifier::verify_after_removal;
+use uproot_core::watch::{inspect_recent_forensics, monitor_live};
 use std::path::{Path, PathBuf};
 
-const SCAN_PATH: &str = "debundle-scan.json";
-const TARGET_PATH: &str = "debundle-target.json";
-const PLAN_PATH: &str = "debundle-plan.json";
-const REMOVE_PATH: &str = "debundle-remove.json";
-const REMOVE_DRYRUN_PATH: &str = "debundle-remove-dryrun.json";
-const VERIFY_PATH: &str = "debundle-verify.json";
-const BACKUP_DIR: &str = "./debundle-backups";
-const IMMUNIZE_DIR: &str = "./debundle-immunize";
-const STAGE_DIR: &str = "./debundle-safemode";
+const SCAN_PATH: &str = "uproot-scan.json";
+const TARGET_PATH: &str = "uproot-target.json";
+const PLAN_PATH: &str = "uproot-plan.json";
+const REMOVE_PATH: &str = "uproot-remove.json";
+const REMOVE_DRYRUN_PATH: &str = "uproot-remove-dryrun.json";
+const VERIFY_PATH: &str = "uproot-verify.json";
+const BACKUP_DIR: &str = "./uproot-backups";
+const IMMUNIZE_DIR: &str = "./uproot-immunize";
+const STAGE_DIR: &str = "./uproot-safemode";
 
 struct ConsoleState {
     target: Option<TargetAnalysis>,
@@ -100,7 +100,7 @@ impl ConsoleState {
                         Some(plan)
                     } else {
                         loaded_notes.push(
-                            "忽略 debundle-plan.json（哈希校验失败或与当前扫描/目标报告不匹配）"
+                            "忽略 uproot-plan.json（哈希校验失败或与当前扫描/目标报告不匹配）"
                                 .to_string(),
                         );
                         None
@@ -512,7 +512,7 @@ fn generate_target_plan(state: &mut ConsoleState, strength: PlanStrength) -> Res
     render::plan(&plan, plan_path, false);
     state.plan = Some(plan);
     render::info(&format!(
-        "已按“{}”强度生成清理方案；返回主菜单后可选择 7 预览、8 正式清理，或 12 生成免疫策略。",
+        "已按“{}”强度生成清理方案；返回主菜单后可选择 7 预览、8 正式清理，或 12 生成策略防护。",
         strength.label_zh()
     ));
     Ok(())
@@ -691,7 +691,7 @@ fn action_verify(
     state: &mut ConsoleState,
 ) -> Result<()> {
     if !ensure_remove_report(state) {
-        render::warn("还没有清理报告。请先执行“8 正式清理”，或确认 debundle-remove.json 存在。");
+        render::warn("还没有清理报告。请先执行“8 正式清理”，或确认 uproot-remove.json 存在。");
         return Ok(());
     }
     let previous = state.remove.as_ref().expect("checked above");
@@ -706,7 +706,7 @@ fn action_verify(
     write_json(verify_path, &verify)?;
     render::verify_report(&verify, verify_path, false);
     if verify.summary_clean {
-        render::success("复检通过，未发现残留或复活项。");
+        render::success("复检通过，未发现残留或复现项。");
     } else {
         render::info("复检未完全通过：可根据上方明细重新扫描清理，或使用安全模式（13）。");
     }
@@ -724,7 +724,7 @@ fn action_watch_monitor(
 ) -> Result<()> {
     loop {
         render::submenu(
-            "复活监测 / 复活溯源",
+            "变更监测 / 变更溯源",
             &[
                 ("1", "实时监听桌面 60 秒（捕获新快捷方式 + 近期进程快照）"),
                 ("2", "检索最近 1 小时日志事件"),
@@ -852,7 +852,7 @@ fn action_safemode(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Res
                 }
                 let exe = std::env::current_exe()
                     .map(|p| p.display().to_string())
-                    .unwrap_or_else(|_| "debundle-cli.exe".to_string());
+                    .unwrap_or_else(|_| "uproot-cli.exe".to_string());
                 render::progress("正在生成安全模式阶段任务...");
                 let stage_dir = Path::new(STAGE_DIR);
                 let stage = prepare_safemode_stage(adapter, previous, stage_dir, &exe, arm)?;
@@ -914,13 +914,13 @@ fn action_immunize(
 ) -> Result<()> {
     loop {
         render::submenu(
-            "可逆免疫",
+            "可逆策略防护",
             &[
                 ("1", "按当前目标：生成 Audit 策略 XML 预览（不修改系统）"),
-                ("2", "按当前目标：应用免疫策略（写入系统，需管理员）"),
-                ("3", "规则包免疫：生成 Audit 策略 XML 预览"),
-                ("4", "规则包免疫：应用策略（写入系统，需管理员）"),
-                ("5", "回滚免疫策略"),
+                ("2", "按当前目标：应用策略防护（写入系统，需管理员）"),
+                ("3", "规则包策略防护：生成 Audit 策略 XML 预览"),
+                ("4", "规则包策略防护：应用策略（写入系统，需管理员）"),
+                ("5", "回滚策略防护"),
                 ("6", "提取证书指纹"),
                 ("0", "返回主菜单"),
             ],
@@ -956,7 +956,7 @@ fn action_immunize(
                 };
                 let state_path = Path::new(IMMUNIZE_DIR).join("immunization-state.json");
                 if choice.trim() == "1" {
-                    render::progress("正在生成目标免疫策略 XML 预览（不会修改系统）...");
+                    render::progress("正在生成目标策略防护 XML 预览（不会修改系统）...");
                     let preview = apply_target_immunization(
                         adapter,
                         &analysis.profile,
@@ -972,7 +972,7 @@ fn action_immunize(
                     render::immunization_state(&preview, &state_path, true);
                 } else {
                     if !adapter.is_admin() {
-                        render::warn("应用免疫策略需要管理员权限，请以管理员身份重新打开控制台。");
+                        render::warn("应用策略防护需要管理员权限，请以管理员身份重新打开控制台。");
                         continue;
                     }
                     let mode_answer = render::ask_optional(
@@ -993,7 +993,7 @@ fn action_immunize(
                             block_certs.push(tp.clone());
                         }
                     }
-                    render::warn("即将按当前目标生成并写入 AppLocker + WDAC 免疫策略。");
+                    render::warn("即将按当前目标生成并写入 AppLocker + WDAC 策略防护。");
                     if mode == ImmunizationMode::Enforce {
                         render::warn("Enforce 强制拦截可能影响正常软件运行，建议先使用 Audit 审计模式验证。");
                     }
@@ -1002,7 +1002,7 @@ fn action_immunize(
                         render::info("已取消，未修改系统。");
                         continue;
                     }
-                    render::progress("正在应用目标免疫策略...");
+                    render::progress("正在应用目标策略防护...");
                     let imm = apply_target_immunization(
                         adapter,
                         &analysis.profile,
@@ -1024,7 +1024,7 @@ fn action_immunize(
                 };
                 let state_path = Path::new(IMMUNIZE_DIR).join("immunization-state.json");
                 if choice.trim() == "3" {
-                    render::progress("正在生成规则包免疫策略 XML 预览（不会修改系统）...");
+                    render::progress("正在生成规则包策略防护 XML 预览（不会修改系统）...");
                     let imm_state = apply_immunization(
                         adapter,
                         pack,
@@ -1040,7 +1040,7 @@ fn action_immunize(
                     render::immunization_state(&imm_state, &state_path, true);
                 } else {
                     if !adapter.is_admin() {
-                        render::warn("应用免疫策略需要管理员权限，请以管理员身份重新打开控制台。");
+                        render::warn("应用策略防护需要管理员权限，请以管理员身份重新打开控制台。");
                         continue;
                     }
                     let mode_answer = render::ask_optional(
@@ -1061,7 +1061,7 @@ fn action_immunize(
                         .map(|s| s.trim().to_string())
                         .collect();
                     render::warn(&format!(
-                        "即将按规则包写入 AppLocker + WDAC 免疫策略（模式: {}，指纹: {} 个）。",
+                        "即将按规则包写入 AppLocker + WDAC 策略防护（模式: {}，指纹: {} 个）。",
                         match mode {
                             ImmunizationMode::Audit => "Audit 审计",
                             ImmunizationMode::Enforce => "Enforce 强制拦截",
@@ -1073,7 +1073,7 @@ fn action_immunize(
                         render::info("已取消，未修改系统。");
                         continue;
                     }
-                    render::progress("正在应用免疫策略...");
+                    render::progress("正在应用策略防护...");
                     let imm_state = apply_immunization(
                         adapter,
                         pack,
@@ -1092,18 +1092,18 @@ fn action_immunize(
             "5" => {
                 let state_path = Path::new(IMMUNIZE_DIR).join("immunization-state.json");
                 if !state_path.exists() {
-                    render::warn("未找到免疫状态文件 ./debundle-immunize/immunization-state.json，无法回滚。");
+                    render::warn("未找到策略状态文件 ./uproot-immunize/immunization-state.json，无法回滚。");
                     continue;
                 }
-                render::warn("即将回滚此前应用的免疫策略（证书黑名单 / AppLocker / WDAC）。");
+                render::warn("即将回滚此前应用的策略防护（证书黑名单 / AppLocker / WDAC）。");
                 let answer = render::ask("确认回滚? [y/N]")?;
                 if !util::is_yes(&answer) {
                     render::info("已取消。");
                     continue;
                 }
-                render::progress("正在回滚免疫策略...");
+                render::progress("正在回滚策略防护...");
                 let updated = rollback_immunization(adapter, &state_path)?;
-                render::success(&format!("免疫回滚完成，active = {}。", updated.active));
+                render::success(&format!("策略防护回滚完成，active = {}。", updated.active));
             }
             "6" => {
                 let Some(file) = render::ask_optional("输入已签名文件路径（.exe / .dll / .sys）")?

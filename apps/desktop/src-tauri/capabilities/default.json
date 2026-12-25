@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for debundle desktop window",
+  "description": "Default capability for Uproot desktop window",
   "windows": ["main"],
   "permissions": ["core:default"]
 }

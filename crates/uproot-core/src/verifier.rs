@@ -46,7 +46,7 @@ pub fn verify_after_removal(prev: &RemoveReport, fresh: &ScanReport) -> VerifyRe
         let (status, detail) = if fresh_map.contains(&k) {
             (
                 VerifyStatus::StillPresent,
-                "复检仍发现该项目存在（可能未重启、被自保护拦截或已重新生成）".to_string(),
+                "复检仍发现该项目存在（可能未重启、被占用拦截或已重新生成）".to_string(),
             )
         } else if privileged_incomplete && needs_admin {
             (
@@ -89,7 +89,7 @@ pub fn verify_after_removal(prev: &RemoveReport, fresh: &ScanReport) -> VerifyRe
                 target: f.target.clone(),
                 product_name: f.product_name.clone(),
                 status: VerifyStatus::NewlyAppeared,
-                detail: "发现新的可清理目标（可能来自捆绑重装、漏网组件或复活链路）".to_string(),
+                detail: "发现新的可清理目标（可能来自捆绑重装、漏网组件或重新出现）".to_string(),
             });
         }
     }

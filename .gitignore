@@ -10,13 +10,14 @@ node_modules/
 .pnpm-store/
 *.tsbuildinfo
 
-# Local runtime output (scan/plan/remove/verify reports, backups, immunization)
-/debundle-backups/
-/debundle-immunize/
-/debundle-scan*.json
-/debundle-plan*.json
-/debundle-remove*.json
-/debundle-verify*.json
+# Local runtime output (scan/plan/remove/verify reports, backups, policy state)
+/uproot-backups/
+/uproot-immunize/
+/uproot-scan*.json
+/uproot-target*.json
+/uproot-plan*.json
+/uproot-remove*.json
+/uproot-verify*.json
 /safemode-stage*.json
 /safemode-plan-*.json
 

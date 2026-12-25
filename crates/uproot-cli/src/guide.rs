@@ -1,18 +1,18 @@
 use crate::{render, selection, util};
 use anyhow::Result;
-use debundle_core::executor::{execute_plan, ExecuteOptions};
-use debundle_core::model::Finding;
-use debundle_core::planner::{build_plan, PlanOptions};
-use debundle_core::platform::SystemAdapter;
-use debundle_core::report::write_json;
-use debundle_core::rules::RulePack;
-use debundle_core::scanner::scan_system;
+use uproot_core::executor::{execute_plan, ExecuteOptions};
+use uproot_core::model::Finding;
+use uproot_core::planner::{build_plan, PlanOptions};
+use uproot_core::platform::SystemAdapter;
+use uproot_core::report::write_json;
+use uproot_core::rules::RulePack;
+use uproot_core::scanner::scan_system;
 use std::path::{Path, PathBuf};
 
-const SCAN_OUT: &str = "debundle-scan.json";
-const PLAN_OUT: &str = "debundle-plan.json";
-const REMOVE_OUT: &str = "debundle-remove.json";
-const BACKUP_DIR: &str = "./debundle-backups";
+const SCAN_OUT: &str = "uproot-scan.json";
+const PLAN_OUT: &str = "uproot-plan.json";
+const REMOVE_OUT: &str = "uproot-remove.json";
+const BACKUP_DIR: &str = "./uproot-backups";
 
 /// One-shot guided cleanup flow:
 /// scan → select → plan → dry-run preview → confirm → execute.

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "debundle",
+  "productName": "Uproot",
   "version": "0.2.0",
-  "identifier": "org.debundle.desktop",
+  "identifier": "org.uproot.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "debundle — Windows 全家桶根除工具",
+        "title": "Uproot — Windows 卸载残留清理工具",
         "width": 1240,
         "height": 820,
         "minWidth": 980,
@@ -33,6 +33,6 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": ["binaries/debundle-cli"]
+    "externalBin": ["binaries/uproot-cli"]
   }
 }

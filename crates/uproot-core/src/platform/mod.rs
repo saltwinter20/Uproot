@@ -262,7 +262,7 @@ pub fn default_adapter() -> Box<dyn SystemAdapter> {
 
 #[cfg(not(windows))]
 pub fn default_adapter() -> Box<dyn SystemAdapter> {
-    if std::env::var("DEBUNDLE_MOCK")
+    if std::env::var("UPROOT_MOCK")
         .map(|v| v.eq_ignore_ascii_case("rogue"))
         .unwrap_or(false)
     {

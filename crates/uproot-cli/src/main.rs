@@ -6,30 +6,30 @@ mod util;
 
 use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
-use debundle_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
-use debundle_core::immunize::{
+use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
+use uproot_core::immunize::{
     apply_immunization, extract_cert, rollback_immunization, ApplyImmunizeOptions,
 };
-use debundle_core::model::{CleanupPlan, Confidence, ImmunizationMode, RemoveReport, ScanReport};
-use debundle_core::planner::{build_plan, PlanOptions, DEFAULT_MAX_BATCH};
-use debundle_core::platform::default_adapter;
-use debundle_core::report::{read_json, write_json};
-use debundle_core::rules::load_rule_packs;
-use debundle_core::safemode::{cancel_safemode, prepare_safemode_stage, run_safemode_stage};
-use debundle_core::scanner::scan_system;
-use debundle_core::verifier::verify_after_removal;
-use debundle_core::watch::{inspect_recent_forensics, monitor_live};
+use uproot_core::model::{CleanupPlan, Confidence, ImmunizationMode, RemoveReport, ScanReport};
+use uproot_core::planner::{build_plan, PlanOptions, DEFAULT_MAX_BATCH};
+use uproot_core::platform::default_adapter;
+use uproot_core::report::{read_json, write_json};
+use uproot_core::rules::load_rule_packs;
+use uproot_core::safemode::{cancel_safemode, prepare_safemode_stage, run_safemode_stage};
+use uproot_core::scanner::scan_system;
+use uproot_core::verifier::verify_after_removal;
+use uproot_core::watch::{inspect_recent_forensics, monitor_live};
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use util::{find_latest_manifest, resolve_ids};
 
 #[derive(Parser)]
 #[command(
-    name = "debundle-cli",
+    name = "uproot-cli",
     version,
-    about = "可扩展的 Windows 全家桶/顽固软件根除工具（只读扫描、安全清理备份、安全模式编排、可逆免疫、复活溯源）",
-    long_about = "debundle 是可扩展的 Windows 全家桶 / 顽固软件根除工具，首发内置 360 全系列规则包，\n同时支持对任意目标软件做通用目标分析。\n\n直接运行 `debundle-cli`（或 `debundle-cli console`）即可进入交互式控制台：\n可拖入/粘贴桌面快捷方式、从桌面快捷方式/已安装程序/运行中进程列表选择目标，\n自动识别任意流氓软件的关联痕迹、本地源头并给出保守/标准/彻底清理方案；\n输入序号即可完成扫描、清理、复检、安全模式、免疫与复活监测，全程无需记忆参数。\n\n如需一次性线性向导可运行 `debundle-cli guide`；自动化 / 脚本仍可使用子命令：\n  1. scan   只读扫描系统\n  2. plan   生成带哈希校验的清理计划（支持 --all-removable 或 --ids 1,3,8）\n  3. remove 先 Dry-Run 预览，再加 --confirm 正式清理\n  4. verify 重启后复检",
-    after_help = "直接运行:\n  debundle-cli                      启动交互式控制台（推荐，支持目标分析）\n  debundle-cli console              同上（别名 tui）\n  debundle-cli guide                一次性线性引导\n\n自动化 / 脚本子命令:\n  debundle-cli scan --out debundle-scan.json\n  debundle-cli plan --scan debundle-scan.json --all-removable\n  debundle-cli remove --plan debundle-plan.json            # Dry-Run 预览（不修改系统）\n  debundle-cli remove --plan debundle-plan.json --confirm  # 确认后正式清理\n  debundle-cli verify --previous debundle-remove.json\n\n全局选项:\n  --verbose (-v)       显示完整证据链\n  --color <auto|always|never>  控制 ANSI 颜色（默认自动检测，遵循 NO_COLOR）\n  --rules <PATH>       加载自定义 TOML 规则包或目录"
+    about = "可扩展的 Windows 卸载残留清理与启动项审计工具（只读扫描、备份清理、安全模式编排、可逆策略防护、变更溯源）",
+    long_about = "Uproot 是可扩展的 Windows 卸载残留清理工具，首发内置 360 系列规则包，\n同时支持对任意目标软件做通用目标分析。\n\n直接运行 `uproot-cli`（或 `uproot-cli console`）即可进入交互式控制台：\n可拖入/粘贴桌面快捷方式、从桌面快捷方式/已安装程序/运行中进程列表选择目标，\n自动识别目标软件的关联痕迹、本地源头并给出保守/标准/彻底清理方案；\n输入序号即可完成扫描、清理、复检、安全模式、策略防护与变更监测，全程无需记忆参数。\n\n如需一次性线性向导可运行 `uproot-cli guide`；自动化 / 脚本仍可使用子命令：\n  1. scan   只读扫描系统\n  2. plan   生成带哈希校验的清理计划（支持 --all-removable 或 --ids 1,3,8）\n  3. remove 先 Dry-Run 预览，再加 --confirm 正式清理\n  4. verify 重启后复检",
+    after_help = "直接运行:\n  uproot-cli                      启动交互式控制台（推荐，支持目标分析）\n  uproot-cli console              同上（别名 tui）\n  uproot-cli guide                一次性线性引导\n\n自动化 / 脚本子命令:\n  uproot-cli scan --out uproot-scan.json\n  uproot-cli plan --scan uproot-scan.json --all-removable\n  uproot-cli remove --plan uproot-plan.json            # Dry-Run 预览（不修改系统）\n  uproot-cli remove --plan uproot-plan.json --confirm  # 确认后正式清理\n  uproot-cli verify --previous uproot-remove.json\n\n全局选项:\n  --verbose (-v)       显示完整证据链\n  --color <auto|always|never>  控制 ANSI 颜色（默认自动检测，遵循 NO_COLOR）\n  --rules <PATH>       加载自定义 TOML 规则包或目录"
 )]
 struct Cli {
     /// 额外的自定义 TOML 规则文件或目录路径
@@ -110,14 +110,14 @@ enum Commands {
     /// 第 1 步：只读扫描系统并生成证据链报告（不修改系统）
     Scan {
         /// 输出扫描报告 JSON 路径
-        #[arg(long, default_value = "debundle-scan.json")]
+        #[arg(long, default_value = "uproot-scan.json")]
         out: PathBuf,
     },
     /// 第 2 步：根据扫描报告生成带哈希校验的清理计划
     Plan {
-        #[arg(long, default_value = "debundle-scan.json")]
+        #[arg(long, default_value = "uproot-scan.json")]
         scan: PathBuf,
-        #[arg(long, default_value = "debundle-plan.json")]
+        #[arg(long, default_value = "uproot-plan.json")]
         out: PathBuf,
         /// 选择所有可删除项（跳过受保护项与低于阈值项）
         #[arg(long, conflicts_with = "ids")]
@@ -139,12 +139,12 @@ enum Commands {
     },
     /// 第 3 步：预览或执行清理计划（默认 Dry-Run，仅 --confirm 才真实删除）
     Remove {
-        #[arg(long, default_value = "debundle-plan.json")]
+        #[arg(long, default_value = "uproot-plan.json")]
         plan: PathBuf,
-        /// 输出执行报告路径（默认真实清理为 debundle-remove.json，Dry-Run 为 debundle-remove-dryrun.json）
+        /// 输出执行报告路径（默认真实清理为 uproot-remove.json，Dry-Run 为 uproot-remove-dryrun.json）
         #[arg(long)]
         out: Option<PathBuf>,
-        #[arg(long, default_value = "./debundle-backups")]
+        #[arg(long, default_value = "./uproot-backups")]
         backup_dir: PathBuf,
         /// 显式确认执行真实删除
         #[arg(long)]
@@ -152,30 +152,30 @@ enum Commands {
     },
     /// 从备份清单恢复已备份项（需要 --confirm）
     Restore {
-        /// 备份清单路径（省略时自动查找 ./debundle-backups 下最新的 manifest.json）
+        /// 备份清单路径（省略时自动查找 ./uproot-backups 下最新的 manifest.json）
         #[arg(long)]
         manifest: Option<PathBuf>,
         #[arg(long)]
         confirm: bool,
     },
-    /// 第 4 步：重启后对比上次清理报告，验证是否清除彻底或出现复活
+    /// 第 4 步：重启后对比上次清理报告，验证是否清除彻底或出现复现
     Verify {
-        #[arg(long, default_value = "debundle-remove.json")]
+        #[arg(long, default_value = "uproot-remove.json")]
         previous: PathBuf,
-        #[arg(long, default_value = "debundle-verify.json")]
+        #[arg(long, default_value = "uproot-verify.json")]
         out: PathBuf,
     },
-    /// 安全模式编排（处理自保护驱动 / 被锁定文件）
+    /// 安全模式编排（处理被占用驱动 / 被锁定文件）
     Safemode {
         #[command(subcommand)]
         action: SafemodeCmd,
     },
-    /// 可逆长效免疫（证书黑名单 / AppLocker / WDAC）
+    /// 可逆策略防护（证书黑名单 / AppLocker / WDAC）
     Immunize {
         #[command(subcommand)]
         action: ImmunizeCmd,
     },
-    /// 复活溯源监控（排查是谁在往桌面写快捷方式 / 拉起安装器）
+    /// 变更溯源监控（排查是谁在往桌面写快捷方式 / 拉起安装器）
     Watch {
         #[command(subcommand)]
         action: WatchCmd,
@@ -186,9 +186,9 @@ enum Commands {
 enum SafemodeCmd {
     /// 基于上次执行报告中被锁定的项生成安全模式阶段任务
     Prepare {
-        #[arg(long, default_value = "debundle-remove.json")]
+        #[arg(long, default_value = "uproot-remove.json")]
         previous: PathBuf,
-        #[arg(long, default_value = "./debundle-safemode")]
+        #[arg(long, default_value = "./uproot-safemode")]
         stage_dir: PathBuf,
         /// 真实修改一次性 safeboot 启动项（需要管理员权限）
         #[arg(long)]
@@ -196,9 +196,9 @@ enum SafemodeCmd {
     },
     /// 执行已暂存的安全模式任务并在结束后自动恢复正常启动
     Run {
-        #[arg(long, default_value = "./debundle-safemode/safemode-stage.json")]
+        #[arg(long, default_value = "./uproot-safemode/safemode-stage.json")]
         stage: PathBuf,
-        #[arg(long, default_value = "./debundle-backups")]
+        #[arg(long, default_value = "./uproot-backups")]
         backup_dir: PathBuf,
         #[arg(long)]
         confirm: bool,
@@ -216,7 +216,7 @@ enum ImmunizeCmd {
         #[arg(long)]
         json: bool,
     },
-    /// 生成并可选应用可逆免疫策略（默认 audit 审计模式 + Dry-Run 预览）
+    /// 生成并可选应用可逆策略防护（默认 audit 审计模式 + Dry-Run 预览）
     Apply {
         #[arg(long, default_value = "qihoo-360")]
         rule_pack: String,
@@ -229,18 +229,18 @@ enum ImmunizeCmd {
         applocker: bool,
         #[arg(long)]
         wdac: bool,
-        #[arg(long, default_value = "./debundle-immunize")]
+        #[arg(long, default_value = "./uproot-immunize")]
         out_dir: PathBuf,
         /// 显式确认将策略写入系统
         #[arg(long)]
         confirm: bool,
-        /// 以 JSON 形式输出免疫状态（便于脚本处理）
+        /// 以 JSON 形式输出策略状态（便于脚本处理）
         #[arg(long)]
         json: bool,
     },
-    /// 一键回滚此前应用的免疫策略
+    /// 一键回滚此前应用的策略防护
     Rollback {
-        #[arg(long, default_value = "./debundle-immunize/immunization-state.json")]
+        #[arg(long, default_value = "./uproot-immunize/immunization-state.json")]
         state: PathBuf,
         #[arg(long)]
         confirm: bool,
@@ -351,9 +351,9 @@ fn run(cli: Cli) -> Result<()> {
         } => {
             let out = out.unwrap_or_else(|| {
                 PathBuf::from(if confirm {
-                    "debundle-remove.json"
+                    "uproot-remove.json"
                 } else {
-                    "debundle-remove-dryrun.json"
+                    "uproot-remove-dryrun.json"
                 })
             });
             let loaded_plan: CleanupPlan = read_json(&plan)?;
@@ -423,7 +423,7 @@ fn run(cli: Cli) -> Result<()> {
                 let prev: RemoveReport = read_json(&previous)?;
                 let exe = std::env::current_exe()
                     .map(|p| p.display().to_string())
-                    .unwrap_or_else(|_| "debundle-cli.exe".to_string());
+                    .unwrap_or_else(|_| "uproot-cli.exe".to_string());
                 render::progress("正在生成安全模式阶段任务...");
                 let stage =
                     prepare_safemode_stage(adapter.as_ref(), &prev, &stage_dir, &exe, arm_boot)?;
@@ -483,9 +483,9 @@ fn run(cli: Cli) -> Result<()> {
                     .ok_or_else(|| anyhow::anyhow!("找不到规则包: {}", rule_pack))?;
                 let dry_run = !confirm;
                 if dry_run {
-                    render::progress("正在生成免疫策略 XML 预览（不会修改系统）...");
+                    render::progress("正在生成策略防护 XML 预览（不会修改系统）...");
                 } else {
-                    render::progress("正在应用免疫策略并写入系统...");
+                    render::progress("正在应用策略防护并写入系统...");
                 }
                 let state_path = out_dir.join("immunization-state.json");
                 let state = apply_immunization(
@@ -508,7 +508,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             ImmunizeCmd::Rollback { state, confirm } => {
                 if !confirm {
-                    render::header("免疫回滚", Some("DRY-RUN · 未修改系统"));
+                    render::header("策略防护回滚", Some("DRY-RUN · 未修改系统"));
                     render::info("未传入 --confirm，不会修改系统。");
                     render::info("确认回滚请执行:");
                     render::hint_command(&format!(
@@ -518,11 +518,11 @@ fn run(cli: Cli) -> Result<()> {
                     ));
                     return Ok(());
                 }
-                render::progress("正在回滚免疫策略...");
+                render::progress("正在回滚策略防护...");
                 let updated = rollback_immunization(adapter.as_ref(), &state)?;
-                render::header("免疫回滚", None);
+                render::header("策略防护回滚", None);
                 render::success(&format!(
-                    "免疫回滚完成，active = {}。",
+                    "策略防护回滚完成，active = {}。",
                     updated.active
                 ));
             }

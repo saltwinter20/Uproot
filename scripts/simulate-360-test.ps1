@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Safe benign Windows VM mock simulator for testing `debundle-cli.exe`.
+    Safe benign Windows VM mock simulator for testing `uproot-cli.exe`.
     Creates harmless dummy files/shortcuts/run-key/scheduled-task resembling
     Qihoo 360 leftovers (WITHOUT downloading or installing real 360 software).
     Run inside a disposable Windows 10/11 VM snapshot!
@@ -42,7 +42,7 @@ if ($Action -eq "Setup") {
     } catch {
         Write-Warning "注册模拟计划任务需要管理员权限，已跳过: $($_.Exception.Message)"
     }
-    Write-Host "[Setup] 完成！请运行: .\debundle-cli.exe scan --out scan.json" -ForegroundColor Green
+    Write-Host "[Setup] 完成！请运行: .\uproot-cli.exe scan --out scan.json" -ForegroundColor Green
 } else {
     Write-Host "[Teardown] 清理模拟样本..." -ForegroundColor Cyan
     Remove-Item -LiteralPath $FakeShortcut -Force -ErrorAction SilentlyContinue

@@ -588,7 +588,7 @@ pub fn scan_snapshot(
                     pack,
                     prod.map(|p| p.id.clone()),
                     prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标 WMI 复活订阅".to_string()),
+                        .unwrap_or_else(|| "目标 WMI 事件订阅".to_string()),
                     ArtifactKind::WmiSubscription,
                     wmi.name.clone(),
                     format!("{} -> {}", wmi.name, wmi.consumer_command),

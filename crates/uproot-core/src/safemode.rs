@@ -126,7 +126,7 @@ pub fn run_safemode_stage(
             Ok(()) => stage.boot_entry_modified = false,
             Err(e) => {
                 eprintln!(
-                    "[debundle] 警告：恢复正常启动模式失败，请手动运行 `bcdedit /deletevalue {{current}} safeboot`：{:#}",
+                    "[uproot] 警告：恢复正常启动模式失败，请手动运行 `bcdedit /deletevalue {{current}} safeboot`：{:#}",
                     e
                 );
                 revert_error = Some(e);

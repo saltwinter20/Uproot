@@ -1,11 +1,11 @@
 [package]
-name = "debundle-core"
+name = "uproot-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Core scanning, planning, backup, Safe Mode orchestration, immunization, and resurrection forensics engine for debundle."
+description = "Core scanning, planning, backup, Safe Mode orchestration, policy protection, and change forensics engine for Uproot."
 
 [dependencies]
 anyhow = "1"

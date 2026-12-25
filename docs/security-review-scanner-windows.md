@@ -1,7 +1,7 @@
 # 安全审查报告：Scanner 与 Windows Adapter
 
 - 审查日期：2026-12-25
-- 审查范围：`crates/debundle-core/src/scanner.rs`、`crates/debundle-core/src/platform/windows.rs`
+- 审查范围：`crates/uproot-core/src/scanner.rs`、`crates/uproot-core/src/platform/windows.rs`
 - 连带核对：`rules.rs`、`planner.rs`、`executor.rs`、`safemode.rs`、`model.rs`、`watch.rs`
 - 方法：静态代码审查 + 对照规则包 `rules/qihoo-360.toml` + `cargo test --workspace`（默认 Rust 1.85.1）+ `cargo check --target x86_64-pc-windows-gnu` 交叉编译检查
 - 说明：本机为 macOS，Windows 侧 PowerShell/BCD/注册表路径仅通过 review 与交叉编译验证，**仍需按 `docs/windows-test-matrix.md` 在可回滚 Windows VM 中实测**。
@@ -24,7 +24,7 @@
 | F-06 | 中 | `windows.rs` `clear_readonly_recursive` + `remove_artifact(ProgramDirectory)` | 使用 `fs::metadata` 会跟随符号链接/重解析点，递归清除只读属性时可能影响目标目录之外的路径。 | 改用 `fs::symlink_metadata`，遇到 symlink 直接跳过；再交给标准库 `remove_dir_all`（其不跟随符号链接）。 |
 | F-07 | 中 | `windows.rs` `backup_artifact` | `reg.exe export` 的退出状态被忽略、`fs::copy` 失败被忽略，却仍返回备份文件路径，导致清单记录“有备份”但文件不存在/不完整。 | 检查 `reg.exe` 退出码，失败返回 `Err`；`fs::copy` 使用 `?`。注意：executor 目前仍会把备份错误降级为 `None`（见 F-09），需要后续一起修。 |
 
-验证结果：`cargo test --workspace` 9/9 通过（默认 `rustc 1.85.1`）；`cargo check -p debundle-core --target x86_64-pc-windows-gnu` 通过。
+验证结果：`cargo test --workspace` 9/9 通过（默认 `rustc 1.85.1`）；`cargo check -p uproot-core --target x86_64-pc-windows-gnu` 通过。
 
 ---
 
@@ -32,7 +32,7 @@
 
 ### F-08 AppLocker 回滚会清空用户已有策略（高危）
 - 位置：`windows.rs` `apply_applocker_policy`（`-Merge` 合并）与 `clear_applocker_policy`（写入空 `<AppLockerPolicy Version="1" />` 并 `Set-AppLockerPolicy` 覆盖）。
-- 影响：如果目标机器原本已有 AppLocker 策略，`immunize rollback` 会将其整体清空，而不是只撤销 debundle 添加的规则。这与“可逆免疫”的承诺不符。
+- 影响：如果目标机器原本已有 AppLocker 策略，`immunize rollback` 会将其整体清空，而不是只撤销 Uproot 添加的规则。这与“可逆策略防护”的承诺不符。
 - 建议：apply 前先用 `Get-AppLockerPolicy -Effective -Xml` 或本机策略导出备份并记录路径到 `ImmunizationState`；rollback 时恢复备份而不是写空策略。或使用 `-Merge` 可逆方式记录并移除本工具添加的规则。
 
 ### F-09 备份失败仍继续删除（高危）
@@ -42,13 +42,13 @@
 - 建议：对可备份类型，备份返回 `Err` 时将该条目标记 `Failed`/跳过删除；如要保留“无备份也继续”的能力，必须由用户显式传入危险选项并写入报告。补充故障注入测试。
 
 ### F-10 提权 PowerShell 临时脚本 TOCTOU（高危）
-- 位置：`windows.rs` `run_ps_opts`：以 `ExecutionPolicy Bypass` 运行 `%TEMP%\debundle-ps-<uuid>.ps1`，脚本内容写入后再启动 `powershell.exe`，启动前存在短暂窗口。
+- 位置：`windows.rs` `run_ps_opts`：以 `ExecutionPolicy Bypass` 运行 `%TEMP%\uproot-ps-<uuid>.ps1`，脚本内容写入后再启动 `powershell.exe`，启动前存在短暂窗口。
 - 影响：同一用户会话中的中完整性进程可以轮询 `%TEMP%` 并替换/抢占该脚本（尤其是 GUI 提权后以管理员权限执行时）。虽然文件名随机，但同一用户可列目录。
-- 建议：改为通过 stdin 管道传入脚本（`powershell -Command -`），或写入仅当前管理员可写、非可预测路径（如 `%ProgramData%\debundle` 且加固 ACL），或对小脚本使用 `-EncodedCommand`；执行前校验文件哈希/大小并确保没有重解析点。
+- 建议：改为通过 stdin 管道传入脚本（`powershell -Command -`），或写入仅当前管理员可写、非可预测路径（如 `%ProgramData%\uproot` 且加固 ACL），或对小脚本使用 `-EncodedCommand`；执行前校验文件哈希/大小并确保没有重解析点。
 
 ### F-11 WDAC 策略临时文件可替换且无回滚备份（高危）
 - 位置：`windows.rs` `apply_wdac_policy` / `clear_wdac_policy`。
-- 问题：① 固定使用 `%TEMP%\debundle-wdac.cip`，`ConvertFrom-CIPolicy` 与 `Copy-Item` 之间存在被同用户进程替换的机会，替换后的 `.cip` 会被复制进 `System32\CodeIntegrity\CiPolicies\Active` 并生效；② 直接写入 Active 目录，没有记录该目录原有内容/是否已有同名策略；③ 回滚只删除 `debundle-360.cip` 并调用已弃用的 `citool.exe --refresh`，不会清理可能产生的其他状态，也没有等待/确认策略失效。
+- 问题：① 固定使用 `%TEMP%\uproot-wdac.cip`，`ConvertFrom-CIPolicy` 与 `Copy-Item` 之间存在被同用户进程替换的机会，替换后的 `.cip` 会被复制进 `System32\CodeIntegrity\CiPolicies\Active` 并生效；② 直接写入 Active 目录，没有记录该目录原有内容/是否已有同名策略；③ 回滚只删除 `uproot-policy.cip` 并调用已弃用的 `citool.exe --refresh`，不会清理可能产生的其他状态，也没有等待/确认策略失效。
 - 建议：使用唯一且受保护目录中的临时文件；apply 前记录并在 `ImmunizationState` 中保存原有文件列表/策略 ID 与哈希；把策略写入与激活拆分为两步并提供失败回滚；回滚后核验 Active 目录并提示重启要求。
 
 ### F-12 RunKey 备份无法恢复（中高）
@@ -71,7 +71,7 @@
 - 建议：`build_plan` 中对每个 `ProgramDirectory` 目标直接用规则包的 `is_protected_browser_data(&f.target)`（必要时带上子路径枚举）再校验一次，形成双保险；同时在 `remove_artifact(ProgramDirectory)` 前做运行时路径白名单/保护检查。
 
 ### F-15 官方卸载命令执行面（中）
-- 位置：`windows.rs` `remove_artifact(InstalledApp)`：`Start-Process cmd.exe -ArgumentList @('/c', $env:DEBUNDLE_UNINST) -Wait -NoNewWindow`。
+- 位置：`windows.rs` `remove_artifact(InstalledApp)`：`Start-Process cmd.exe -ArgumentList @('/c', $env:UPROOT_UNINST) -Wait -NoNewWindow`。
 - 风险：卸载字符串来自注册表，包含引号、`&`、`|` 等时可能被 `cmd.exe` 误解释；`-Wait` 无超时，交互式卸载器可能长期挂起（安全模式中尤其危险）；卸载器失败/部分完成也返回“已调用官方卸载程序”。
 - 建议：解析并校验可执行路径与参数，直接 `Command` 启动而非经 `cmd.exe`；增加超时与退出码判断；仅允许规则包中白名单/已验签的卸载器，失败时降级为逐项删除。
 
@@ -82,7 +82,7 @@
 
 ### F-17 取证日志静默失败 + actor 信息缺失（中）
 - 位置：`windows.rs` `collect_forensic_events`：三个日志来源都用 `try/catch {}` 静默丢弃异常；生成的 `ForensicEvent` 中 `actor_pid/actor_name/actor_path/actor_cmdline/actor_signer/parent_*` 全部为 `null`，`suspicious_match=false`（由 `watch.rs` 的文本分类补一部分）。
-- 影响：非管理员或日志未启用时，用户会看到“0 条事件”，误以为没有复活行为；即使有事件也缺少可追溯的进程/父进程证据。
+- 影响：非管理员或日志未启用时，用户会看到“0 条事件”，误以为没有重新出现行为；即使有事件也缺少可追溯的进程/父进程证据。
 - 建议：把失败原因加入 `ScanWarning`/stderr 输出；解析事件 XML 的 `EventData` 提取 SubjectUserName/ProcessId/Image/CommandLine/Signature；补充审计策略/日志未开启提示。
 
 ### F-18 `watch live` 轮询开销（低中）

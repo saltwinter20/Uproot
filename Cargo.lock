@@ -205,34 +205,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "debundle-cli"
-version = "0.2.0"
-dependencies = [
- "anstream",
- "anstyle",
- "anyhow",
- "clap",
- "debundle-core",
- "serde_json",
-]
-
-[[package]]
-name = "debundle-core"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "chrono",
- "hex",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml",
- "uuid",
-]
-
-[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -699,6 +671,34 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "uproot-cli"
+version = "0.2.0"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "anyhow",
+ "clap",
+ "serde_json",
+ "uproot-core",
+]
+
+[[package]]
+name = "uproot-core"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "hex",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml",
+ "uuid",
+]
 
 [[package]]
 name = "utf8parse"

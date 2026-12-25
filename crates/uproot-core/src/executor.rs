@@ -38,7 +38,7 @@ pub fn execute_plan(
     if !opts.dry_run {
         fs::create_dir_all(&backup_dir)?;
         if plan.create_restore_point {
-            match adapter.create_restore_point("debundle before cleanup") {
+            match adapter.create_restore_point("uproot before cleanup") {
                 Ok(ok) => restore_point_created = ok,
                 Err(_) => restore_point_created = false,
             }

@@ -1,16 +1,16 @@
-//! Terminal rendering for the debundle CLI.
+//! Terminal rendering for the Uproot CLI.
 //!
 //! Uses `anstream`/`anstyle` so ANSI styling is automatically stripped when
 //! stdout is redirected or the terminal does not support colors. CJK-aware
 //! width helpers keep long paths from blowing up narrow terminals.
 
 use anstyle::{AnsiColor, Color, Style};
-use debundle_core::model::{
+use uproot_core::model::{
     ActionStatus, CertInfo, CleanupPlan, Confidence, ForensicEvent, ImmunizationMode,
     ImmunizationState, RemoveReport, SafeModeStage, ScanReport, VerifyReport, VerifyStatus,
 };
-use debundle_core::rules::RulePack;
-use debundle_core::target::{SourceCandidate, TargetAnalysis};
+use uproot_core::rules::RulePack;
+use uproot_core::target::{SourceCandidate, TargetAnalysis};
 use std::io::IsTerminal;
 use std::path::Path;
 
@@ -49,7 +49,7 @@ pub fn bin_name() -> String {
                 .map(|s| s.to_string_lossy().to_string())
         })
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "debundle-cli".to_string())
+        .unwrap_or_else(|| "uproot-cli".to_string())
 }
 
 pub fn path_arg(path: &Path) -> String {
@@ -324,13 +324,13 @@ pub fn warn(msg: &str) {
 
 pub fn guide_welcome() {
     out!();
-    out!("{BRAND}◆{BRAND:#} {TITLE}debundle 交互式引导{TITLE:#}  {DIM}· 扫描 → 选择 → 计划 → 预览 → 清理{DIM:#}");
+    out!("{BRAND}◆{BRAND:#} {TITLE}Uproot 交互式引导{TITLE:#}  {DIM}· 扫描 → 选择 → 计划 → 预览 → 清理{DIM:#}");
     out!("  {DIM}清理前会先展示 Dry-Run 预览并要求确认；浏览器个人资料默认受保护，全程可 Ctrl+C 取消。{DIM:#}");
 }
 
 pub fn console_welcome() {
     out!();
-    out!("{BRAND}◆{BRAND:#} {TITLE}debundle 控制台{TITLE:#}  {DIM}· 输入序号即可操作，无需记参数 · 0 退出{DIM:#}");
+    out!("{BRAND}◆{BRAND:#} {TITLE}Uproot 控制台{TITLE:#}  {DIM}· 输入序号即可操作，无需记参数 · 0 退出{DIM:#}");
 }
 
 pub fn console_header(
@@ -440,9 +440,9 @@ pub fn console_menu(verbose: bool) {
     }
     out!("  {BRAND}── 防恢复与溯源 ──{BRAND:#}");
     for (k, label) in [
-        ("10", "复活监测 / 追踪创建者"),
+        ("10", "变更监测 / 追踪创建者"),
         ("11", "清理本地源头（缓存安装包 / 更新任务 / 服务）"),
-        ("12", "可逆免疫（证书 / AppLocker / WDAC）"),
+        ("12", "可逆策略防护（证书 / AppLocker / WDAC）"),
         ("13", "安全模式编排"),
     ] {
         out!("    {BRAND}{k:>2}{BRAND:#}  {label}");
@@ -579,11 +579,11 @@ fn phase_label(phase: u8) -> &'static str {
 
 struct FindingGroup<'a> {
     product: String,
-    items: Vec<(usize, &'a debundle_core::model::Finding)>,
+    items: Vec<(usize, &'a uproot_core::model::Finding)>,
 }
 
 fn group_findings<'a>(
-    findings: &'a [debundle_core::model::Finding],
+    findings: &'a [uproot_core::model::Finding],
     removable: bool,
 ) -> Vec<FindingGroup<'a>> {
     let mut groups: Vec<FindingGroup<'a>> = Vec::new();
@@ -882,7 +882,7 @@ pub fn remove_report(
             );
         }
     } else {
-        let mut ordered: Vec<&debundle_core::model::ActionOutcome> = report.outcomes.iter().collect();
+        let mut ordered: Vec<&uproot_core::model::ActionOutcome> = report.outcomes.iter().collect();
         ordered.sort_by_key(|o| match o.status {
             ActionStatus::Failed => 0,
             ActionStatus::DeferredToSafeMode => 1,
@@ -946,7 +946,7 @@ pub fn remove_report(
             .map(path_arg)
             .unwrap_or_else(|| "<remove-report.json>".to_string());
         out!();
-        out!("  {YELLOW_BOLD}下一步{BRAND:#} 有 {deferred} 项被锁定/自保护拦截，建议进入安全模式处理:");
+        out!("  {YELLOW_BOLD}下一步{BRAND:#} 有 {deferred} 项被锁定/占用拦截，建议进入安全模式处理:");
         out!("       {}", paint(DIM, &format!("{bin} safemode prepare --previous {report_arg} --arm-boot")));
         out!("       {DIM}然后重启:{DIM:#} shutdown /r /t 0");
     } else if ok > 0 {
@@ -969,7 +969,7 @@ pub fn remove_report(
 pub fn verify_report(report: &VerifyReport, out_path: &Path, show_next_steps: bool) {
     header("重启复检对比", None);
     if report.summary_clean {
-        out!("  {GREEN_BOLD}✔ 未发现残留或复活项，受保护数据已按预期保留。{GREEN_BOLD:#}");
+        out!("  {GREEN_BOLD}✔ 未发现残留或复现项，受保护数据已按预期保留。{GREEN_BOLD:#}");
     } else {
         out!("  {YELLOW_BOLD}⚠ 检测到仍存在、未核验或新出现的目标项，请检查明细。{YELLOW_BOLD:#}");
     }
@@ -1039,7 +1039,7 @@ pub fn verify_report(report: &VerifyReport, out_path: &Path, show_next_steps: bo
         }
         if new > 0 {
             out!(
-                "    {DIM}·{DIM:#} 发现新出现项（可能复活）：重新运行 {} 进行扫描与清理。",
+                "    {DIM}·{DIM:#} 发现新出现项（可能复现）：重新运行 {} 进行扫描与清理。",
                 paint(DIM, &format!("{bin} scan"))
             );
         }
@@ -1056,7 +1056,7 @@ pub fn verify_report(report: &VerifyReport, out_path: &Path, show_next_steps: bo
 pub fn forensic_events(events: &[ForensicEvent], out_path: Option<&Path>) {
     let suspicious = events.iter().filter(|e| e.suspicious_match).count();
     header(
-        "复活溯源事件",
+        "变更溯源事件",
         Some(&format!("{} 条 · 可疑 {}", events.len(), suspicious)),
     );
     if events.is_empty() {
@@ -1065,7 +1065,7 @@ pub fn forensic_events(events: &[ForensicEvent], out_path: Option<&Path>) {
     } else {
         for ev in events {
             let (tag, tag_style) = if ev.suspicious_match {
-                ("可疑复活/捆绑", RED_BOLD)
+                ("可疑复现/捆绑", RED_BOLD)
             } else {
                 ("普通记录", DIM)
             };
@@ -1196,7 +1196,7 @@ pub fn immunization_state(state: &ImmunizationState, state_path: &Path, dry_run:
     } else {
         "已停用"
     };
-    header("免疫策略", Some(tag));
+    header("策略防护", Some(tag));
     out!(
         "  {DIM}模式{DIM:#} {}   {DIM}规则包{DIM:#} {}   {DIM}状态{DIM:#} {}",
         match state.mode {
@@ -1238,7 +1238,7 @@ pub fn immunization_state(state: &ImmunizationState, state_path: &Path, dry_run:
     out!();
     if dry_run {
         if state.rule_pack_id.starts_with("target-") {
-            out!("  {BRAND}下一步{BRAND:#} 检查生成的策略 XML；确认后返回控制台选择 12 → 2 应用按当前目标的免疫策略（需要管理员权限）。");
+            out!("  {BRAND}下一步{BRAND:#} 检查生成的策略 XML；确认后返回控制台选择 12 → 2 应用按当前目标的策略防护（需要管理员权限）。");
         } else {
             out!("  {BRAND}下一步{BRAND:#} 检查生成的策略 XML，确认后加 --confirm 应用（需要管理员权限）:");
             out!(
