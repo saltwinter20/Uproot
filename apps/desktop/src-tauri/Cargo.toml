@@ -5,6 +5,7 @@ description = "Tauri 2 desktop UI shell for debundle"
 authors = ["debundle contributors"]
 license = "MIT"
 edition = "2021"
+rust-version = "1.85"
 
 [lib]
 name = "debundle_desktop_lib"

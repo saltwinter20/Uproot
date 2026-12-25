@@ -2,6 +2,7 @@
 name = "debundle-cli"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "Headless single-binary CLI for debundle (also used as elevated UAC worker and Safe Mode executor)."

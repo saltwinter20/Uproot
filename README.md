@@ -35,6 +35,8 @@ debundle/
 
 ## 本地开发与构建
 
+> 环境要求：Rust **1.85+**（`Cargo.toml` 的 `rust-version`；`uuid` 已锁定在 1.17 以兼容 1.85 工具链）、Node 22+、pnpm 11+。
+
 ```bash
 # 1. 运行核心引擎测试
 cargo test --workspace
