@@ -33,6 +33,40 @@ debundle/
 5. **可逆长效免疫**：默认 `audit` 审计模式，不硬编码未验证指纹；内置 `extract-cert` 提取真实签名指纹，支持 Untrusted Publishers 证书黑名单、AppLocker XML（含默认 Allow 规则）与 WDAC Supplemental Policy XML，全部支持一键回滚。
 6. **复活溯源**：检索 TaskScheduler 106、安全日志 4697/4698、Sysmon 1/11，并支持 `watch live` 实时监控桌面快捷方式创建。
 
+## 命令行（CLI）使用
+
+`debundle-cli.exe` 是零 WebView2 依赖的单文件 CLI，既可直接使用，也作为安全模式 / UAC 提权 worker。
+
+```powershell
+# 推荐：交互式引导（扫描 → 选择项目 → 生成计划 → Dry-Run 预览 → 确认清理）
+.\debundle-cli.exe guide
+
+# 或分步执行
+.\debundle-cli.exe scan --out debundle-scan.json              # 只读扫描（默认按产品分组显示）
+.\debundle-cli.exe scan --verbose --out debundle-scan.json    # 显示完整证据链
+.\debundle-cli.exe plan --scan debundle-scan.json --all-removable
+.\debundle-cli.exe plan --scan debundle-scan.json --ids 1,3,8  # 按扫描序号或完整编号选择
+.\debundle-cli.exe remove --plan debundle-plan.json            # Dry-Run 预览（不修改系统）
+.\debundle-cli.exe remove --plan debundle-plan.json --confirm  # 备份后正式清理
+.\debundle-cli.exe verify --previous debundle-remove.json
+
+# 其他常用命令
+.\debundle-cli.exe rules
+.\debundle-cli.exe safemode prepare --previous debundle-remove.json --arm-boot
+.\debundle-cli.exe immunize extract-cert "C:\Downloads\360se_setup.exe"
+.\debundle-cli.exe immunize apply --applocker --wdac --mode audit
+.\debundle-cli.exe restore                                    # 自动选用 ./debundle-backups 下最新的 manifest.json
+.\debundle-cli.exe watch events --since-minutes 120
+```
+
+终端体验：
+
+- **交互引导**：直接运行 `debundle-cli` 或 `debundle-cli guide`，按步骤完成扫描 → 选择 → 计划 → 预览 → 确认清理。
+- **颜色自适应**：自动检测 TTY 并遵循 `NO_COLOR`；可用 `--color always|never|auto` 强制控制。
+- **清晰分组**：扫描结果按产品分组并带序号 `#01`，清理计划按安全阶段展示，避免宽表格在中文终端下错位。
+- **安全默认**：`remove` 默认 Dry-Run，输出到 `debundle-remove-dryrun.json`，不会覆盖真实清理报告；只有加 `--confirm` 才会备份并修改系统。
+- **下一步提示**：每个命令结束都会给出可直接复制执行的下一步命令；出错时给出中文原因链和修复建议。
+
 ## 本地开发与构建
 
 > 环境要求：Rust **1.85+**（`Cargo.toml` 的 `rust-version`；`uuid` 已锁定在 1.17 以兼容 1.85 工具链）、Node 22+、pnpm 11+。
