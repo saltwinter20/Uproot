@@ -9,7 +9,8 @@ use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
 use uproot_core::immunize::{
-    apply_immunization, extract_cert, rollback_immunization, ApplyImmunizeOptions,
+    apply_immunization, apply_target_immunization, extract_cert, rollback_immunization,
+    ApplyImmunizeOptions,
 };
 use uproot_core::model::{CleanupPlan, Confidence, ImmunizationMode, RemoveReport, ScanReport};
 use uproot_core::planner::{build_plan, PlanOptions, DEFAULT_MAX_BATCH};
@@ -18,6 +19,7 @@ use uproot_core::report::{read_json, write_json};
 use uproot_core::rules::load_rule_packs;
 use uproot_core::safemode::{cancel_safemode, prepare_safemode_stage, run_safemode_stage};
 use uproot_core::scanner::scan_system;
+use uproot_core::target::TargetProfile;
 use uproot_core::verifier::verify_after_removal;
 use uproot_core::watch::{inspect_recent_forensics, monitor_live};
 use std::io::IsTerminal;
@@ -247,6 +249,29 @@ enum ImmunizeCmd {
         #[arg(long)]
         confirm: bool,
         /// 以 JSON 形式输出策略状态（便于脚本处理）
+        #[arg(long)]
+        json: bool,
+    },
+    /// 生成并可选应用针对指定目标的可逆策略防护（供桌面端 UAC 提权调用或脚本使用）
+    ApplyTarget {
+        /// 目标档案 TargetProfile JSON 文件路径
+        #[arg(long)]
+        profile: PathBuf,
+        #[arg(long, value_enum, default_value_t = ModeArg::Audit)]
+        mode: ModeArg,
+        /// 额外要加入“不受信任的发布者”的已核验指纹
+        #[arg(long, value_delimiter = ',')]
+        cert_thumbprints: Vec<String>,
+        #[arg(long)]
+        applocker: bool,
+        #[arg(long)]
+        wdac: bool,
+        #[arg(long, default_value = "./uproot-immunize")]
+        out_dir: PathBuf,
+        /// 显式确认将策略写入系统
+        #[arg(long)]
+        confirm: bool,
+        /// 以 JSON 形式输出策略状态
         #[arg(long)]
         json: bool,
     },
@@ -563,6 +588,42 @@ fn run(cli: Cli) -> Result<()> {
                 let state = apply_immunization(
                     adapter.as_ref(),
                     pack,
+                    &ApplyImmunizeOptions {
+                        mode: mode.into(),
+                        block_certs: cert_thumbprints,
+                        enable_applocker: applocker,
+                        enable_wdac: wdac,
+                        output_dir: out_dir,
+                        dry_run,
+                    },
+                )?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&state)?);
+                } else {
+                    render::immunization_state(&state, &state_path, dry_run);
+                }
+            }
+            ImmunizeCmd::ApplyTarget {
+                profile,
+                mode,
+                cert_thumbprints,
+                applocker,
+                wdac,
+                out_dir,
+                confirm,
+                json,
+            } => {
+                let target_profile: TargetProfile = read_json(&profile)?;
+                let dry_run = !confirm;
+                if dry_run {
+                    render::progress("正在生成目标策略防护 XML 预览（不会修改系统）...");
+                } else {
+                    render::progress("正在应用目标策略防护并写入系统...");
+                }
+                let state_path = out_dir.join("immunization-state.json");
+                let state = apply_target_immunization(
+                    adapter.as_ref(),
+                    &target_profile,
                     &ApplyImmunizeOptions {
                         mode: mode.into(),
                         block_certs: cert_thumbprints,
