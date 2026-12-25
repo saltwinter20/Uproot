@@ -3,9 +3,9 @@ use crate::model::{
 };
 use crate::platform::{
     CacheInstallerRecord, ComExtensionRecord, DirectoryRecord, DriverRecord, InstalledAppRecord,
-    ProcessRecord, RegistryLeftoverRecord, RemovalError, RunKeyRecord, ScheduledTaskRecord,
-    ServiceRecord, ShortcutRecord, StartupFileRecord, SystemAdapter, SystemSnapshot,
-    WmiSubscriptionRecord,
+    PathInspection, ProcessRecord, RegistryLeftoverRecord, RemovalError, RunKeyRecord,
+    ScheduledTaskRecord, SearchHints, ServiceRecord, ShortcutRecord, StartupFileRecord,
+    SystemAdapter, SystemSnapshot, WmiSubscriptionRecord,
 };
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -1183,5 +1183,167 @@ $events | ConvertTo-Json -Depth 4 -Compress
         }
 
         Ok(events)
+    }
+
+    fn inspect_path(&self, path: &str) -> Result<PathInspection> {
+        let script = r#"
+$inputPath = $env:DEBUNDLE_PATH
+$res = @{
+    input_path = [string]$inputPath
+    exists = $false
+    is_dir = $false
+    is_file = $false
+    resolved_target = $null
+    arguments = $null
+    url = $null
+    icon_location = $null
+    file_name = $null
+    parent_dir = $null
+    product_name = $null
+    company_name = $null
+    file_description = $null
+    file_version = $null
+    signer_subject = $null
+    signature_status = $null
+    signer_thumbprint = $null
+    size_bytes = $null
+}
+if ($inputPath -and (Test-Path -LiteralPath $inputPath)) {
+    $item = Get-Item -LiteralPath $inputPath -Force
+    $res.exists = $true
+    $res.is_dir = [bool]$item.PSIsContainer
+    $res.is_file = -not [bool]$item.PSIsContainer
+    $ext = $item.Extension.ToLowerInvariant()
+    $resolvedFile = $null
+    if (-not $item.PSIsContainer -and $ext -eq '.lnk') {
+        try {
+            $shell = New-Object -ComObject WScript.Shell
+            $sc = $shell.CreateShortcut($item.FullName)
+            $res.resolved_target = [string]$sc.TargetPath
+            $res.arguments = [string]$sc.Arguments
+            $res.icon_location = [string]$sc.IconLocation
+            if ($res.resolved_target -and (Test-Path -LiteralPath $res.resolved_target -PathType Leaf)) { $resolvedFile = $res.resolved_target }
+        } catch {}
+    } elseif (-not $item.PSIsContainer -and $ext -eq '.url') {
+        try {
+            $lines = Get-Content -LiteralPath $item.FullName -ErrorAction SilentlyContinue
+            $u = $lines | Where-Object { $_ -match '^URL=' } | Select-Object -First 1
+            if ($u) { $res.url = ([string]$u).Substring(4).Trim(); $res.resolved_target = $res.url }
+            $ic = $lines | Where-Object { $_ -match '^IconFile=' } | Select-Object -First 1
+            if ($ic) { $res.icon_location = ([string]$ic).Substring(9).Trim() }
+        } catch {}
+    } elseif ($res.is_file) {
+        $resolvedFile = $item.FullName
+    }
+    if ($resolvedFile) {
+        try {
+            $ri = Get-Item -LiteralPath $resolvedFile -Force
+            $res.file_name = [string]$ri.Name
+            $res.parent_dir = [string]$ri.DirectoryName
+            $res.size_bytes = [uint64]$ri.Length
+            $vi = $ri.VersionInfo
+            if ($vi) {
+                if ($vi.ProductName) { $res.product_name = [string]$vi.ProductName }
+                if ($vi.CompanyName) { $res.company_name = [string]$vi.CompanyName }
+                if ($vi.FileDescription) { $res.file_description = [string]$vi.FileDescription }
+                if ($vi.FileVersion) { $res.file_version = [string]$vi.FileVersion }
+            }
+            $sig = Get-AuthenticodeSignature -LiteralPath $resolvedFile -ErrorAction SilentlyContinue
+            if ($sig) {
+                $res.signature_status = [string]$sig.Status
+                if ($sig.SignerCertificate) {
+                    $res.signer_subject = [string]$sig.SignerCertificate.Subject
+                    $res.signer_thumbprint = [string]$sig.SignerCertificate.Thumbprint
+                }
+            }
+        } catch {}
+    } else {
+        $res.file_name = [string]$item.Name
+        $res.parent_dir = [string]$item.Parent.FullName
+    }
+}
+$res | ConvertTo-Json -Compress
+"#;
+        let out = run_ps(script, &[("DEBUNDLE_PATH", path)])?;
+        Ok(serde_json::from_str(&out).unwrap_or_else(|_| PathInspection {
+            input_path: path.to_string(),
+            ..Default::default()
+        }))
+    }
+
+    fn find_installer_candidates(&self, hints: &SearchHints) -> Result<Vec<CacheInstallerRecord>> {
+        let tokens = hints.tokens.join("|");
+        let script = r#"
+$tokens = @($env:DEBUNDLE_TOKENS -split '\|' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_.Length -ge 3 })
+if ($tokens.Count -eq 0) { '[]'; exit 0 }
+$roots = @($env:TEMP, (Join-Path $env:LOCALAPPDATA 'Temp'), (Join-Path $env:USERPROFILE 'Downloads'), $env:ProgramData) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+$out = @()
+foreach ($root in $roots) {
+    $files = @()
+    try { $files += Get-ChildItem -LiteralPath $root -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.exe', '.msi' } } catch {}
+    foreach ($f in $files) {
+        if ($out.Count -ge 200) { break }
+        $name = $f.Name.ToLowerInvariant()
+        $hit = $false
+        foreach ($t in $tokens) { if ($name.Contains($t)) { $hit = $true; break } }
+        if (-not $hit) { continue }
+        $signer = $null
+        try {
+            $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName -ErrorAction Stop
+            if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate) { $signer = [string]$sig.SignerCertificate.Subject }
+        } catch {}
+        $out += @{ path = [string]$f.FullName; filename = [string]$f.Name; size_bytes = [uint64]$f.Length; signer = $signer }
+    }
+}
+ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
+"#;
+        let out = run_ps(script, &[("DEBUNDLE_TOKENS", &tokens)])?;
+        if out.trim().is_empty() || out.trim() == "null" {
+            return Ok(Vec::new());
+        }
+        if out.trim_start().starts_with('{') {
+            let one: CacheInstallerRecord = serde_json::from_str(&out)?;
+            return Ok(vec![one]);
+        }
+        Ok(serde_json::from_str(&out)?)
+    }
+
+    fn find_registry_leftovers(&self, hints: &SearchHints) -> Result<Vec<RegistryLeftoverRecord>> {
+        let tokens = hints.tokens.join("|");
+        let script = r#"
+$tokens = @($env:DEBUNDLE_TOKENS -split '\|' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_.Length -ge 3 })
+if ($tokens.Count -eq 0) { '[]'; exit 0 }
+$out = @()
+$roots = @('HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\SOFTWARE')
+foreach ($r in $roots) {
+    if (-not (Test-Path -LiteralPath $r)) { continue }
+    Get-ChildItem -LiteralPath $r -ErrorAction SilentlyContinue | ForEach-Object {
+        if ($out.Count -ge 100) { return }
+        $name = $_.PSChildName.ToLowerInvariant()
+        $hit = $false
+        foreach ($t in $tokens) { if ($name.Contains($t)) { $hit = $true; break } }
+        if (-not $hit) { return }
+        $vals = @()
+        try {
+            $props = Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue
+            if ($props) { $vals = @($props.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | Select-Object -ExpandProperty Name) }
+        } catch {}
+        $out += @{
+            key_path = (([string]$_.PSPath) -replace '^Microsoft\.PowerShell\.Core\\Registry::', '')
+            value_summary = ($vals -join ', ')
+        }
+    }
+}
+ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
+"#;
+        let out = run_ps(script, &[("DEBUNDLE_TOKENS", &tokens)])?;
+        if out.trim().is_empty() || out.trim() == "null" {
+            return Ok(Vec::new());
+        }
+        if out.trim_start().starts_with('{') {
+            let one: RegistryLeftoverRecord = serde_json::from_str(&out)?;
+            return Ok(vec![one]);
+        }
+        Ok(serde_json::from_str(&out)?)
     }
 }

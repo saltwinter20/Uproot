@@ -124,6 +124,40 @@ pub struct RegistryLeftoverRecord {
     pub value_summary: String,
 }
 
+/// Result of inspecting a single user-supplied target path (shortcut, exe,
+/// directory, etc.) on the host platform.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PathInspection {
+    pub input_path: String,
+    pub exists: bool,
+    pub is_dir: bool,
+    pub is_file: bool,
+    pub resolved_target: Option<String>,
+    pub arguments: Option<String>,
+    pub url: Option<String>,
+    pub icon_location: Option<String>,
+    pub file_name: Option<String>,
+    pub parent_dir: Option<String>,
+    pub product_name: Option<String>,
+    pub company_name: Option<String>,
+    pub file_description: Option<String>,
+    pub file_version: Option<String>,
+    pub signer_subject: Option<String>,
+    pub signature_status: Option<String>,
+    pub signer_thumbprint: Option<String>,
+    pub size_bytes: Option<u64>,
+}
+
+/// Hints passed to the platform layer when looking for a target's local
+/// installer cache or registry leftovers.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SearchHints {
+    pub tokens: Vec<String>,
+    pub install_root: Option<String>,
+    pub signer_subject: Option<String>,
+    pub signer_thumbprint: Option<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SystemSnapshot {
     pub hostname: String,
@@ -206,6 +240,19 @@ pub trait SystemAdapter {
         duration_secs: u64,
         poll_interval_ms: u64,
     ) -> Result<Vec<ForensicEvent>>;
+
+    // Generic target analysis helpers
+    fn inspect_path(&self, path: &str) -> Result<PathInspection> {
+        anyhow::bail!("当前平台不支持目标路径检查: {}", path)
+    }
+
+    fn find_installer_candidates(&self, _hints: &SearchHints) -> Result<Vec<CacheInstallerRecord>> {
+        Ok(Vec::new())
+    }
+
+    fn find_registry_leftovers(&self, _hints: &SearchHints) -> Result<Vec<RegistryLeftoverRecord>> {
+        Ok(Vec::new())
+    }
 }
 
 #[cfg(windows)]
@@ -215,5 +262,12 @@ pub fn default_adapter() -> Box<dyn SystemAdapter> {
 
 #[cfg(not(windows))]
 pub fn default_adapter() -> Box<dyn SystemAdapter> {
-    Box::new(mock::MockSystemAdapter::demo_qihoo_environment())
+    if std::env::var("DEBUNDLE_MOCK")
+        .map(|v| v.eq_ignore_ascii_case("rogue"))
+        .unwrap_or(false)
+    {
+        Box::new(mock::MockSystemAdapter::rogue_demo_environment())
+    } else {
+        Box::new(mock::MockSystemAdapter::demo_qihoo_environment())
+    }
 }

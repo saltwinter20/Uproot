@@ -3,9 +3,9 @@ use crate::model::{
 };
 use crate::platform::{
     CacheInstallerRecord, ComExtensionRecord, DirectoryRecord, DriverRecord, InstalledAppRecord,
-    ProcessRecord, RegistryLeftoverRecord, RemovalError, RunKeyRecord, ScheduledTaskRecord,
-    ServiceRecord, ShortcutRecord, StartupFileRecord, SystemAdapter, SystemSnapshot,
-    WmiSubscriptionRecord,
+    PathInspection, ProcessRecord, RegistryLeftoverRecord, RemovalError, RunKeyRecord,
+    ScheduledTaskRecord, SearchHints, ServiceRecord, ShortcutRecord, StartupFileRecord,
+    SystemAdapter, SystemSnapshot, WmiSubscriptionRecord,
 };
 use anyhow::Result;
 use chrono::Utc;
@@ -28,6 +28,7 @@ pub struct MockSystemAdapter {
     pub is_safemode_flag: RefCell<bool>,
     pub restore_points_created: RefCell<Vec<String>>,
     pub resume_cmd: RefCell<Option<String>>,
+    pub path_inspections: RefCell<Vec<PathInspection>>,
 }
 
 impl MockSystemAdapter {
@@ -52,6 +53,7 @@ impl MockSystemAdapter {
             is_safemode_flag: RefCell::new(false),
             restore_points_created: RefCell::new(Vec::new()),
             resume_cmd: RefCell::new(None),
+            path_inspections: RefCell::new(Vec::new()),
         }
     }
 
@@ -296,6 +298,221 @@ impl MockSystemAdapter {
             suspicious_match: true,
         }];
 
+        adapter
+    }
+
+    /// A simulated unknown rogue application (RogueBox) used to test generic
+    /// target analysis without relying on any built-in 360 rule pack.
+    pub fn rogue_demo_environment() -> Self {
+        let adapter = Self::empty();
+        let root = r"C:\Users\Alice\AppData\Local\RogueBox";
+        let exe = r"C:\Users\Alice\AppData\Local\RogueBox\RogueBox.exe";
+        let updater = r"C:\Users\Alice\AppData\Local\RogueBox\RogueBoxUpdater.exe";
+        let lnk = r"C:\Users\Alice\Desktop\RogueBox 工具箱.lnk";
+        let url_lnk = r"C:\Users\Public\Desktop\RogueBox 导航.url";
+        let installer = r"C:\Users\Alice\Downloads\RogueBox_Setup.exe";
+
+        let snap = SystemSnapshot {
+            hostname: "DEMO-ROGUE-VM".to_string(),
+            is_admin: true,
+            is_safemode: false,
+            installed_apps: vec![
+                InstalledAppRecord {
+                    display_name: "RogueBox 工具箱".to_string(),
+                    display_version: Some("2.3.1".to_string()),
+                    publisher: Some("RogueBox Software Ltd.".to_string()),
+                    install_location: Some(root.to_string()),
+                    uninstall_string: Some(format!("\"{}\\uninst.exe\"", root)),
+                    registry_key:
+                        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RogueBox"
+                            .to_string(),
+                    install_date: Some("20251102".to_string()),
+                },
+                // Same publisher but separate product: should be listed as a
+                // source/peer hint, never auto-selected for removal.
+                InstalledAppRecord {
+                    display_name: "RogueBox Notes".to_string(),
+                    display_version: Some("1.0.0".to_string()),
+                    publisher: Some("RogueBox Software Ltd.".to_string()),
+                    install_location: Some(r"C:\Program Files\RogueBox Notes".to_string()),
+                    uninstall_string: Some(r"C:\Program Files\RogueBox Notes\uninst.exe".to_string()),
+                    registry_key:
+                        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RogueBoxNotes"
+                            .to_string(),
+                    install_date: Some("20251102".to_string()),
+                },
+            ],
+            processes: vec![
+                ProcessRecord {
+                    pid: 9001,
+                    parent_pid: Some(3300),
+                    name: "RogueBox.exe".to_string(),
+                    executable_path: Some(exe.to_string()),
+                    command_line: Some(format!("\"{}\" --background", exe)),
+                    signer: None,
+                },
+                ProcessRecord {
+                    pid: 9002,
+                    parent_pid: Some(9001),
+                    name: "RogueBoxUpdater.exe".to_string(),
+                    executable_path: Some(updater.to_string()),
+                    command_line: Some(format!("\"{}\" --silent", updater)),
+                    signer: None,
+                },
+            ],
+            services: vec![ServiceRecord {
+                name: "RogueBoxSvc".to_string(),
+                display_name: "RogueBox 更新服务".to_string(),
+                state: "Running".to_string(),
+                start_mode: "Auto".to_string(),
+                path_name: Some(format!("\"{}\"", r"C:\Users\Alice\AppData\Local\RogueBox\RogueBoxSvc.exe")),
+                signer: None,
+            }],
+            drivers: vec![],
+            scheduled_tasks: vec![ScheduledTaskRecord {
+                task_path: "\\".to_string(),
+                task_name: "RogueBoxUpdater".to_string(),
+                state: "Ready".to_string(),
+                actions: vec![format!("\"{}\" --silent", updater)],
+                author: Some("RogueBox".to_string()),
+                description: Some("RogueBox background updater".to_string()),
+            }],
+            run_keys: vec![RunKeyRecord {
+                hive_key: "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run".to_string(),
+                value_name: "RogueBox".to_string(),
+                value_data: format!("\"{}\" --autostart", exe),
+            }],
+            startup_files: vec![StartupFileRecord {
+                path:
+                    r"C:\Users\Alice\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\RogueBox.lnk"
+                        .to_string(),
+                target_path: Some(exe.to_string()),
+                arguments: Some("--silent".to_string()),
+                signer: None,
+            }],
+            wmi_subscriptions: vec![WmiSubscriptionRecord {
+                name: "RogueBoxFixFilter".to_string(),
+                filter_query: "SELECT * FROM __InstanceModificationEvent WITHIN 600".to_string(),
+                consumer_name: "RogueBoxRepairConsumer".to_string(),
+                consumer_command: format!("\"{}\\RogueBoxRepair.exe\" --reinstall", root),
+            }],
+            com_extensions: vec![ComExtensionRecord {
+                clsid_or_key: "HKLM\\SOFTWARE\\Classes\\CLSID\\{ROGUEBOX-EXT-0001}".to_string(),
+                name: "RogueBox Shell Extension".to_string(),
+                binary_path: Some(format!("{}\\RogueBoxShell.dll", root)),
+                signer: None,
+            }],
+            shortcuts: vec![
+                ShortcutRecord {
+                    path: lnk.to_string(),
+                    target_path: Some(exe.to_string()),
+                    arguments: Some("--from=desktop".to_string()),
+                    icon_location: Some(exe.to_string()),
+                    signer: None,
+                    created_at: Some("2026-12-24T08:00:00Z".to_string()),
+                    is_public_desktop: false,
+                },
+                ShortcutRecord {
+                    path: url_lnk.to_string(),
+                    target_path: Some("https://ads.roguebox.example/?src=promo".to_string()),
+                    arguments: None,
+                    icon_location: Some(format!("{}\\RogueBox.exe,0", root)),
+                    signer: None,
+                    created_at: Some("2026-12-24T08:01:00Z".to_string()),
+                    is_public_desktop: true,
+                },
+            ],
+            directories: vec![DirectoryRecord {
+                path: root.to_string(),
+                size_bytes: Some(120_000_000),
+                has_uninstaller: true,
+                sample_signer: None,
+            }],
+            cache_installers: vec![CacheInstallerRecord {
+                path: installer.to_string(),
+                filename: "RogueBox_Setup.exe".to_string(),
+                size_bytes: Some(23_000_000),
+                signer: None,
+            }],
+            registry_leftovers: vec![RegistryLeftoverRecord {
+                key_path: "HKCU\\SOFTWARE\\RogueBox".to_string(),
+                value_summary: "InstallPath, Channel, AutoUpdate".to_string(),
+            }],
+        };
+        *adapter.snapshot.borrow_mut() = snap;
+
+        let base_inspection = |input: &str| PathInspection {
+            input_path: input.to_string(),
+            exists: true,
+            is_file: true,
+            product_name: Some("RogueBox 工具箱".to_string()),
+            company_name: Some("RogueBox Software Ltd.".to_string()),
+            file_description: Some("RogueBox Toolbox".to_string()),
+            file_version: Some("2.3.1".to_string()),
+            signature_status: Some("NotSigned".to_string()),
+            ..Default::default()
+        };
+        let mut lnk_inspect = base_inspection(lnk);
+        lnk_inspect.resolved_target = Some(exe.to_string());
+        lnk_inspect.arguments = Some("--from=desktop".to_string());
+        lnk_inspect.parent_dir = Some(root.to_string());
+        lnk_inspect.file_name = Some("RogueBox.exe".to_string());
+        lnk_inspect.size_bytes = Some(4_200_000);
+
+        let mut exe_inspect = base_inspection(exe);
+        exe_inspect.parent_dir = Some(root.to_string());
+        exe_inspect.file_name = Some("RogueBox.exe".to_string());
+        exe_inspect.size_bytes = Some(4_200_000);
+
+        let mut dir_inspect = base_inspection(root);
+        dir_inspect.is_file = false;
+        dir_inspect.is_dir = true;
+        dir_inspect.parent_dir = Some(r"C:\Users\Alice\AppData\Local".to_string());
+        dir_inspect.file_name = Some("RogueBox".to_string());
+        dir_inspect.product_name = Some("RogueBox".to_string());
+        dir_inspect.file_description = None;
+        dir_inspect.file_version = None;
+
+        let mut url_inspect = PathInspection {
+            input_path: url_lnk.to_string(),
+            exists: true,
+            is_file: true,
+            url: Some("https://ads.roguebox.example/?src=promo".to_string()),
+            resolved_target: Some("https://ads.roguebox.example/?src=promo".to_string()),
+            icon_location: Some(format!("{}\\RogueBox.exe,0", root)),
+            file_name: Some("RogueBox 导航.url".to_string()),
+            parent_dir: Some(r"C:\Users\Public\Desktop".to_string()),
+            signature_status: Some("NotSigned".to_string()),
+            ..Default::default()
+        };
+        url_inspect.product_name = None;
+
+        let mut installer_inspect = base_inspection(installer);
+        installer_inspect.parent_dir = Some(r"C:\Users\Alice\Downloads".to_string());
+        installer_inspect.file_name = Some("RogueBox_Setup.exe".to_string());
+        installer_inspect.size_bytes = Some(23_000_000);
+
+        *adapter.path_inspections.borrow_mut() = vec![
+            lnk_inspect,
+            exe_inspect,
+            dir_inspect,
+            url_inspect,
+            installer_inspect,
+        ];
+        *adapter.forensic_events.borrow_mut() = vec![ForensicEvent {
+            timestamp: Utc::now(),
+            event_type: "shortcut_created".to_string(),
+            path_or_name: lnk.to_string(),
+            detail: format!("Target={exe}"),
+            actor_pid: Some(7732),
+            actor_name: Some("SomeDownloader.exe".to_string()),
+            actor_path: Some(r"C:\Users\Alice\Downloads\SomeDownloader.exe".to_string()),
+            actor_cmdline: Some("SomeDownloader.exe --silent-bundle roguebox".to_string()),
+            actor_signer: None,
+            parent_pid: Some(3340),
+            parent_name: Some("explorer.exe".to_string()),
+            suspicious_match: false,
+        }];
         adapter
     }
 }
@@ -550,5 +767,144 @@ impl SystemAdapter for MockSystemAdapter {
         _poll_interval_ms: u64,
     ) -> Result<Vec<ForensicEvent>> {
         Ok(self.forensic_events.borrow().clone())
+    }
+
+    fn inspect_path(&self, path: &str) -> Result<PathInspection> {
+        let norm = path.replace('/', "\\").to_lowercase();
+        let fixture = self
+            .path_inspections
+            .borrow()
+            .iter()
+            .find(|p| p.input_path.replace('/', "\\").to_lowercase() == norm)
+            .cloned();
+        if let Some(mut found) = fixture {
+            // Reflect removals performed on the mock snapshot so that rescan /
+            // verification observes the cleanup effect.
+            let snap = self.snapshot.borrow();
+            let low = found.input_path.replace('/', "\\").to_lowercase();
+            let shortcut = low.ends_with(".lnk") || low.ends_with(".url");
+            let exists = if shortcut {
+                snap.shortcuts
+                    .iter()
+                    .any(|s| s.path.replace('/', "\\").to_lowercase() == low)
+            } else if found.is_dir {
+                snap.directories
+                    .iter()
+                    .any(|d| d.path.replace('/', "\\").to_lowercase() == low)
+            } else {
+                snap.directories.iter().any(|d| {
+                    let dir = d.path.replace('/', "\\").to_lowercase();
+                    low == dir || low.starts_with(&format!("{dir}\\"))
+                }) || snap.processes.iter().any(|p| {
+                    p.executable_path
+                        .as_deref()
+                        .map(|e| e.replace('/', "\\").to_lowercase() == low)
+                        .unwrap_or(false)
+                }) || snap.cache_installers.iter().any(|c| {
+                    c.path.replace('/', "\\").to_lowercase() == low
+                })
+            };
+            found.exists = exists;
+            if !exists {
+                found.is_file = false;
+                found.is_dir = false;
+            }
+            return Ok(found);
+        }
+        let snap = self.snapshot.borrow();
+        if let Some(sc) = snap
+            .shortcuts
+            .iter()
+            .find(|s| s.path.replace('/', "\\").to_lowercase() == norm)
+        {
+            let resolved = sc.target_path.clone();
+            let is_url = resolved
+                .as_deref()
+                .map(|t| t.starts_with("http://") || t.starts_with("https://"))
+                .unwrap_or(false);
+            let file_path = resolved.as_deref().filter(|_| !is_url);
+            return Ok(PathInspection {
+                input_path: sc.path.clone(),
+                exists: true,
+                is_file: true,
+                resolved_target: resolved.clone(),
+                arguments: sc.arguments.clone(),
+                url: if is_url { resolved.clone() } else { None },
+                icon_location: sc.icon_location.clone(),
+                file_name: file_path.and_then(|p| {
+                    Path::new(p).file_name().map(|n| n.to_string_lossy().to_string())
+                }),
+                parent_dir: file_path.and_then(|p| {
+                    Path::new(p).parent().map(|d| d.display().to_string())
+                }),
+                signature_status: Some("NotSigned".to_string()),
+                ..Default::default()
+            });
+        }
+        if let Some(dir) = snap
+            .directories
+            .iter()
+            .find(|d| d.path.replace('/', "\\").to_lowercase() == norm)
+        {
+            return Ok(PathInspection {
+                input_path: dir.path.clone(),
+                exists: true,
+                is_dir: true,
+                parent_dir: Path::new(&dir.path)
+                    .parent()
+                    .map(|p| p.display().to_string()),
+                file_name: Path::new(&dir.path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string()),
+                signer_subject: dir.sample_signer.clone(),
+                signature_status: dir
+                    .sample_signer
+                    .as_ref()
+                    .map(|_| "Valid".to_string()),
+                ..Default::default()
+            });
+        }
+        Ok(PathInspection {
+            input_path: path.to_string(),
+            ..Default::default()
+        })
+    }
+
+    fn find_installer_candidates(&self, hints: &SearchHints) -> Result<Vec<CacheInstallerRecord>> {
+        let snap = self.snapshot.borrow();
+        let tokens: Vec<String> = hints
+            .tokens
+            .iter()
+            .map(|t| t.to_lowercase())
+            .filter(|t| t.len() >= 3)
+            .collect();
+        Ok(snap
+            .cache_installers
+            .iter()
+            .filter(|c| {
+                let name = c.filename.to_lowercase();
+                tokens.iter().any(|t| name.contains(t))
+            })
+            .cloned()
+            .collect())
+    }
+
+    fn find_registry_leftovers(&self, hints: &SearchHints) -> Result<Vec<RegistryLeftoverRecord>> {
+        let snap = self.snapshot.borrow();
+        let tokens: Vec<String> = hints
+            .tokens
+            .iter()
+            .map(|t| t.to_lowercase())
+            .filter(|t| t.len() >= 3)
+            .collect();
+        Ok(snap
+            .registry_leftovers
+            .iter()
+            .filter(|r| {
+                let key = r.key_path.to_lowercase();
+                tokens.iter().any(|t| key.contains(t))
+            })
+            .cloned()
+            .collect())
     }
 }

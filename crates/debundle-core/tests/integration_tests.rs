@@ -1,6 +1,7 @@
 use debundle_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
 use debundle_core::immunize::{
-    apply_immunization, generate_applocker_xml, generate_wdac_xml,
+    apply_immunization, apply_target_immunization, generate_applocker_xml,
+    generate_target_applocker_xml, generate_target_wdac_xml, generate_wdac_xml,
     normalize_and_validate_thumbprint, rollback_immunization, ApplyImmunizeOptions,
 };
 use debundle_core::model::{
@@ -12,6 +13,10 @@ use debundle_core::platform::SystemAdapter;
 use debundle_core::rules::RulePack;
 use debundle_core::safemode::{prepare_safemode_stage, run_safemode_stage};
 use debundle_core::scanner::scan_system;
+use debundle_core::target::{
+    analyze_target, classify_target_events, default_selection_for_strength, scan_target,
+    PlanStrength, TargetSeed,
+};
 use debundle_core::verifier::verify_after_removal;
 use debundle_core::watch::inspect_recent_forensics;
 use std::path::Path;
@@ -440,4 +445,188 @@ cache_installer_regexes = ["^acme.*setup\\.exe$"]
     let report = scan_system(&adapter, &[pack]).unwrap();
     assert_eq!(report.findings.len(), 1);
     assert_eq!(report.findings[0].rule_pack_id, "custom-vendor");
+}
+
+#[test]
+fn test_generic_target_analysis_for_unknown_rogue_software() {
+    let adapter = MockSystemAdapter::rogue_demo_environment();
+    let seed = TargetSeed::Shortcut {
+        path: r"C:\Users\Alice\Desktop\RogueBox 工具箱.lnk".to_string(),
+    };
+    let analysis = analyze_target(&adapter, seed).unwrap();
+    assert!(analysis.report.verify_hash());
+    assert!(analysis.profile.display_name.contains("RogueBox"));
+    assert!(analysis
+        .profile
+        .install_root
+        .as_deref()
+        .unwrap()
+        .to_lowercase()
+        .ends_with("roguebox"));
+    assert!(!analysis.quick_shortcut_only);
+
+    let kinds: Vec<ArtifactKind> = analysis
+        .report
+        .findings
+        .iter()
+        .map(|f| f.kind)
+        .collect();
+    for expected in [
+        ArtifactKind::InstalledApp,
+        ArtifactKind::Process,
+        ArtifactKind::Service,
+        ArtifactKind::ScheduledTask,
+        ArtifactKind::RunKey,
+        ArtifactKind::StartupFile,
+        ArtifactKind::WmiSubscription,
+        ArtifactKind::ComOrShellExtension,
+        ArtifactKind::Shortcut,
+        ArtifactKind::ProgramDirectory,
+        ArtifactKind::CacheInstaller,
+        ArtifactKind::RegistryLeftover,
+    ] {
+        assert!(kinds.contains(&expected), "missing generic finding: {expected:?}");
+    }
+    // Same-publisher peer must be listed as a hint, never included as a target finding.
+    assert!(
+        analysis
+            .report
+            .findings
+            .iter()
+            .all(|f| !f.target.contains("RogueBox Notes") && !f.display_name.contains("RogueBox Notes")),
+        "same-publisher separate product must not be auto-selected"
+    );
+    assert!(analysis
+        .source_candidates
+        .iter()
+        .any(|s| s.kind == "same_publisher_app"));
+    assert!(analysis
+        .source_candidates
+        .iter()
+        .any(|s| s.kind == "cache_installer"));
+
+    let cons = default_selection_for_strength(&analysis.report, PlanStrength::Conservative);
+    let std = default_selection_for_strength(&analysis.report, PlanStrength::Standard);
+    let thorough = default_selection_for_strength(&analysis.report, PlanStrength::Thorough);
+    assert!(cons.len() < std.len());
+    assert!(std.len() < thorough.len());
+    // Conservative excludes processes/services; thorough includes registry leftovers.
+    let cons_kinds: Vec<ArtifactKind> = analysis
+        .report
+        .findings
+        .iter()
+        .filter(|f| cons.contains(&f.id))
+        .map(|f| f.kind)
+        .collect();
+    assert!(!cons_kinds.contains(&ArtifactKind::Process));
+    assert!(!cons_kinds.contains(&ArtifactKind::Service));
+    let thorough_kinds: Vec<ArtifactKind> = analysis
+        .report
+        .findings
+        .iter()
+        .filter(|f| thorough.contains(&f.id))
+        .map(|f| f.kind)
+        .collect();
+    assert!(thorough_kinds.contains(&ArtifactKind::RegistryLeftover));
+
+    // Execute the thorough plan and verify via rescanning the same target profile.
+    let tmp = TempDir::new().unwrap();
+    let plan = build_plan(
+        &analysis.report,
+        &PlanOptions {
+            ids: thorough.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let rep = execute_plan(
+        &adapter,
+        &plan,
+        &ExecuteOptions {
+            dry_run: false,
+            backup_root: tmp.path().to_path_buf(),
+        },
+    )
+    .unwrap();
+    assert!(rep.outcomes.iter().all(|o| o.status == ActionStatus::Succeeded));
+    let fresh = scan_target(&adapter, &analysis.profile).unwrap();
+    let verify = verify_after_removal(&rep, &fresh);
+    assert!(
+        verify.summary_clean,
+        "target should be clean after thorough plan: {:?}",
+        verify.entries
+    );
+
+    // Target events classification
+    let mut events = adapter.collect_forensic_events(60).unwrap();
+    assert!(!events[0].suspicious_match);
+    classify_target_events(&mut events, &analysis.profile);
+    assert!(events[0].suspicious_match);
+}
+
+#[test]
+fn test_target_analysis_from_url_shortcut_uses_icon_and_host() {
+    let adapter = MockSystemAdapter::rogue_demo_environment();
+    let analysis = analyze_target(
+        &adapter,
+        TargetSeed::Shortcut {
+            path: r"C:\Users\Public\Desktop\RogueBox 导航.url".to_string(),
+        },
+    )
+    .unwrap();
+    assert!(!analysis.profile.url_hosts.is_empty());
+    assert!(analysis.profile.display_name.contains("RogueBox"));
+    assert!(analysis
+        .report
+        .findings
+        .iter()
+        .any(|f| f.kind == ArtifactKind::Shortcut));
+}
+
+#[test]
+fn test_target_immunization_xml_and_rollback() {
+    let adapter = MockSystemAdapter::rogue_demo_environment();
+    let analysis = analyze_target(
+        &adapter,
+        TargetSeed::Shortcut {
+            path: r"C:\Users\Alice\Desktop\RogueBox 工具箱.lnk".to_string(),
+        },
+    )
+    .unwrap();
+    let profile = &analysis.profile;
+
+    let applocker = generate_target_applocker_xml(profile, ImmunizationMode::Audit);
+    assert!(applocker.contains("EnforcementMode=\"AuditOnly\""));
+    assert!(applocker.contains("FilePathRule"));
+    assert!(applocker.contains("RogueBox"));
+    let wdac = generate_target_wdac_xml(profile, ImmunizationMode::Audit);
+    assert!(wdac.contains("Supplemental Policy"));
+    assert!(wdac.contains("Enabled:Audit Mode"));
+
+    let tmp = TempDir::new().unwrap();
+    let valid_tp = "0123456789ABCDEF0123456789ABCDEF01234567".to_string();
+    let state = apply_target_immunization(
+        &adapter,
+        profile,
+        &ApplyImmunizeOptions {
+            mode: ImmunizationMode::Enforce,
+            block_certs: vec![valid_tp.clone()],
+            enable_applocker: true,
+            enable_wdac: true,
+            output_dir: tmp.path().to_path_buf(),
+            dry_run: false,
+        },
+    )
+    .unwrap();
+    assert!(state.active);
+    assert!(state.rule_pack_id.starts_with("target-"));
+    assert!(adapter.blocked_certs.borrow().contains(&valid_tp));
+    assert!(*adapter.applocker_active.borrow());
+    assert!(*adapter.wdac_active.borrow());
+
+    let rolled = rollback_immunization(&adapter, &tmp.path().join("immunization-state.json")).unwrap();
+    assert!(!rolled.active);
+    assert!(adapter.blocked_certs.borrow().is_empty());
+    assert!(!*adapter.applocker_active.borrow());
+    assert!(!*adapter.wdac_active.borrow());
 }

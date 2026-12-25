@@ -7,5 +7,6 @@ pub mod report;
 pub mod rules;
 pub mod safemode;
 pub mod scanner;
+pub mod target;
 pub mod verifier;
 pub mod watch;
