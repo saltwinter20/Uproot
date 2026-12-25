@@ -316,7 +316,7 @@ fn main() -> Result<()> {
                 let prev: RemoveReport = read_json(&previous)?;
                 let exe = std::env::current_exe()
                     .map(|p| p.display().to_string())
-                    .unwrap_or_else(|_| "debundle.exe".to_string());
+                    .unwrap_or_else(|_| "debundle-cli.exe".to_string());
                 let stage =
                     prepare_safemode_stage(adapter.as_ref(), &prev, &stage_dir, &exe, arm_boot)?;
                 println!(
