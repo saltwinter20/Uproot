@@ -4,6 +4,7 @@ import { RefreshCw, X } from 'lucide-vue-next'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
+import { eventInputValue } from '@/lib/events'
 import { t } from '@/lib/i18n'
 import type { TargetCandidateList, TargetSeed } from '@/types/uproot'
 import type { PickerTab } from '@/types/view'
@@ -112,7 +113,7 @@ const filteredProcesses = computed(() => {
           </div>
           <input
             :value="query"
-            @input="emit('update:query', ($event.target as HTMLInputElement).value)"
+            @input="emit('update:query', eventInputValue($event))"
             type="text"
             :placeholder="t('搜索名称、路径、发布者或进程名…')"
             class="h-8 w-full max-w-xs rounded-md border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-ring"

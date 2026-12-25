@@ -135,7 +135,7 @@ export function useCleanupActions(deps: CleanupActionDeps) {
     deps.resetFindingFilters()
     deps.selectedIds.value = new Set(targets.map((f) => f.id))
     deps.expandedGroups.value = new Set(targets.map((f) => f.product_name))
-    deps.activeFinding.value = targets[0] ?? null
+    deps.activeFinding.value = targets.at(0) ?? null
     await handleNextStep()
     if (deps.dryRunReport.value) {
       deps.showToast(

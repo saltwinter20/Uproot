@@ -519,6 +519,12 @@ const en: Record<string, string> = {
   '受保护的浏览器个人资料禁止自动删除': 'Protected browser profile cannot be removed automatically',
   '当前为浏览器预览模式，展示的是模拟数据；打包进 Tauri Windows 客户端后将读取真实系统。':
     'Browser preview mode shows demo data; the packaged Tauri Windows client reads the real system.',
+  '证书指纹格式无效（需为 40 位 SHA-1 或 64 位 SHA-256 十六进制）：{list}':
+    'Invalid certificate thumbprint format (expected 40-char SHA-1 or 64-char SHA-256 hex): {list}',
+  '清空上次会话记录失败：{error}': 'Failed to clear previous session: {error}',
+  '读取策略防护状态失败：{error}': 'Failed to load immunization state: {error}',
+  '初始化应用失败：{error}': 'Failed to initialize application: {error}',
+  '恢复上次会话失败：{error}': 'Failed to restore previous session: {error}',
 }
 
 const zh = [
@@ -533,7 +539,7 @@ function detectLocale(): Locale {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (saved === 'zh-CN' || saved === 'en-US') return saved
   } catch {
-    // ignore
+    // localStorage may be unavailable in restricted webviews or Node tests.
   }
   const candidates = typeof navigator !== 'undefined'
     ? [navigator.language, ...(navigator.languages ?? [])]
@@ -552,7 +558,7 @@ export function setLocale(next: Locale) {
   try {
     localStorage.setItem(STORAGE_KEY, next)
   } catch {
-    // ignore
+    // localStorage may be unavailable in restricted webviews or Node tests.
   }
   applyLocaleToWindow()
 }
@@ -583,7 +589,9 @@ function applyLocaleToWindow() {
       .then(({ getCurrentWindow }) =>
         getCurrentWindow().setTitle(t('Uproot — Windows 卸载残留清理与启动项审计')),
       )
-      .catch(() => undefined)
+      .catch((err: unknown) => {
+        console.warn('set window title failed', err)
+      })
   }
 }
 
@@ -595,9 +603,10 @@ export function initLocale() {
 export function localizeTargetNote(note: string): string {
   if (locale.value === 'zh-CN') return note
   const signed = note.match(/^未检测到有效 Authenticode 签名（状态: (.*?)）；/)
-  if (signed) {
+  const status = signed?.[1]
+  if (status !== undefined) {
     return t('未检测到有效 Authenticode 签名（状态: {status}）；目标可能为未签名/自签名软件，请核对识别结果后再确认清理。', {
-      status: signed[1],
+      status,
     })
   }
   return t(note)

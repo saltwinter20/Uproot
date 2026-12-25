@@ -6,6 +6,7 @@ import Card from '@/components/ui/Card.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
 import { t } from '@/lib/i18n'
 import type {
+  ImmunizationMode,
   ImmunizationPreview,
   ImmunizationStateInfo,
   TargetAnalysis,
@@ -15,21 +16,21 @@ defineProps<{
   targetAnalysis: TargetAnalysis
   preview: ImmunizationPreview
   previewStale: boolean
-  mode: 'audit' | 'enforce'
+  mode: ImmunizationMode
   blockCert: boolean
   stateInfo: ImmunizationStateInfo | null
   busy: boolean
 }>()
 
 const emit = defineEmits<{
-  'update:mode': [value: 'audit' | 'enforce']
+  'update:mode': [value: ImmunizationMode]
   'update:blockCert': [value: boolean]
   regenerate: []
   apply: []
   rollback: []
 }>()
 
-function modeLabel(mode: 'audit' | 'enforce'): string {
+function modeLabel(mode: ImmunizationMode): string {
   return mode === 'enforce' ? t('强制 (Enforce)') : t('审计 (Audit)')
 }
 </script>

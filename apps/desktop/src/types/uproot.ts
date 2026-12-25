@@ -147,8 +147,18 @@ export interface RulePackSummary {
   publishers: string[]
 }
 
+export type ImmunizationMode = 'audit' | 'enforce'
+
+export type SourceCandidateKind =
+  | 'update_task'
+  | 'wmi_resurrection'
+  | 'cache_installer'
+  | 'same_publisher_app'
+  | 'shortcut_dropper'
+  | 'service_updater'
+
 export interface ImmunizationPreview {
-  mode: 'audit' | 'enforce'
+  mode: ImmunizationMode
   applocker_xml: string | null
   wdac_xml: string | null
   thumbprints: string[]
@@ -184,7 +194,7 @@ export interface CertInfo {
 export interface ImmunizationState {
   state_id: string
   created_at: string
-  mode: 'audit' | 'enforce'
+  mode: ImmunizationMode
   blocked_thumbprints: string[]
   applocker_xml_path: string | null
   applocker_applied: boolean
@@ -271,8 +281,15 @@ export interface TargetCandidate {
   detail: string
 }
 
+export interface SafeModePrepareResult {
+  staged_plan_path: string
+  pending_count: number
+  boot_entry_modified: boolean
+  used_uac_worker: boolean
+}
+
 export interface SourceCandidate {
-  kind: string
+  kind: SourceCandidateKind
   target: string
   reason: string
   confidence: number
@@ -282,7 +299,7 @@ export interface SourceCandidate {
 export interface TargetAnalysis {
   analysis_id: string
   created_at: string
-  seed: unknown
+  seed: TargetSeed
   profile: TargetProfile
   report: ScanReport
   source_candidates: SourceCandidate[]
@@ -342,7 +359,7 @@ export const VERIFY_STATUS_LABELS: Record<VerifyStatus, string> = {
   protected_kept: '受保护保留',
 }
 
-export const SOURCE_KIND_LABELS: Record<string, string> = {
+export const SOURCE_KIND_LABELS: Record<SourceCandidateKind, string> = {
   update_task: '更新计划任务',
   wmi_resurrection: 'WMI 复活订阅',
   cache_installer: '缓存安装包/源头',

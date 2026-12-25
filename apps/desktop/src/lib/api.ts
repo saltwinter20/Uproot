@@ -4,12 +4,14 @@ import type {
   CleanupPlan,
   Finding,
   ForensicEvent,
+  ImmunizationMode,
   ImmunizationPreview,
   ImmunizationState,
   ImmunizationStateInfo,
   LastSession,
   RemoveReport,
   RulePackSummary,
+  SafeModePrepareResult,
   ScanReport,
   SystemStatus,
   TargetAnalysis,
@@ -25,10 +27,77 @@ const DEMO_SESSION_KEY = 'uproot-demo-session-v1'
 
 type DemoSession = Partial<LastSession>
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isScanReportLike(value: unknown): value is ScanReport {
+  return (
+    isRecord(value) &&
+    typeof value['report_id'] === 'string' &&
+    Array.isArray(value['findings'])
+  )
+}
+
+function isTargetAnalysisLike(value: unknown): value is TargetAnalysis {
+  return (
+    isRecord(value) &&
+    typeof value['analysis_id'] === 'string' &&
+    isRecord(value['profile']) &&
+    isScanReportLike(value['report'])
+  )
+}
+
+function isCleanupPlanLike(value: unknown): value is CleanupPlan {
+  return (
+    isRecord(value) &&
+    typeof value['plan_id'] === 'string' &&
+    Array.isArray(value['selected_ids']) &&
+    Array.isArray(value['items'])
+  )
+}
+
+function isRemoveReportLike(value: unknown): value is RemoveReport {
+  return (
+    isRecord(value) &&
+    typeof value['report_id'] === 'string' &&
+    Array.isArray(value['outcomes']) &&
+    Array.isArray(value['deferred_items'])
+  )
+}
+
+function isVerifyReportLike(value: unknown): value is VerifyReport {
+  return (
+    isRecord(value) &&
+    typeof value['previous_remove_report_id'] === 'string' &&
+    Array.isArray(value['entries']) &&
+    typeof value['summary_clean'] === 'boolean'
+  )
+}
+
+function parseDemoSession(raw: string | null): DemoSession {
+  if (!raw) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return {}
+  }
+  if (!isRecord(parsed)) return {}
+  return {
+    target: isTargetAnalysisLike(parsed['target']) ? parsed['target'] : null,
+    scan: isScanReportLike(parsed['scan']) ? parsed['scan'] : null,
+    plan: isCleanupPlanLike(parsed['plan']) ? parsed['plan'] : null,
+    remove: isRemoveReportLike(parsed['remove']) ? parsed['remove'] : null,
+    verify: isVerifyReportLike(parsed['verify']) ? parsed['verify'] : null,
+  }
+}
+
 function readDemoSession(): DemoSession {
   try {
-    return JSON.parse(localStorage.getItem(DEMO_SESSION_KEY) || '{}') as DemoSession
+    return parseDemoSession(localStorage.getItem(DEMO_SESSION_KEY))
   } catch {
+    // localStorage may be unavailable in restricted webviews or Node tests.
     return {}
   }
 }
@@ -57,12 +126,13 @@ export async function loadLastSession(): Promise<LastSession> {
 
 export async function clearSession(): Promise<void> {
   if (isTauri()) {
-    return invoke<void>('clear_session_cmd')
+    await invoke<null>('clear_session_cmd')
+    return
   }
   try {
     localStorage.removeItem(DEMO_SESSION_KEY)
   } catch {
-    // ignore
+    // localStorage may be unavailable in restricted webviews or Node tests.
   }
 }
 
@@ -407,26 +477,27 @@ export async function runVerify(
 export async function prepareSafeMode(
   previous: RemoveReport,
   armBoot: boolean,
-): Promise<{ staged_plan_path: string; pending_count: number; boot_entry_modified: boolean }> {
+): Promise<SafeModePrepareResult> {
   if (isTauri()) {
-    return invoke('prepare_safemode', { previous, armBoot })
+    return invoke<SafeModePrepareResult>('prepare_safemode', { previous, armBoot })
   }
   return {
     staged_plan_path: 'C:\\ProgramData\\uproot\\safemode\\safemode-stage.json',
     pending_count: previous.deferred_items.length,
     boot_entry_modified: armBoot,
+    used_uac_worker: false,
   }
 }
 
 export async function cancelSafeMode(): Promise<void> {
   if (isTauri()) {
-    return invoke('cancel_safemode')
+    await invoke<null>('cancel_safemode')
   }
 }
 
 export async function previewImmunization(
   rulePackId: string,
-  mode: 'audit' | 'enforce',
+  mode: ImmunizationMode,
   applocker: boolean,
   wdac: boolean,
   thumbprints: string[],
@@ -591,7 +662,7 @@ function buildDemoTargetAnalysis(droppedPath: string): TargetAnalysis {
 
 export async function previewTargetImmunization(
   profile: TargetProfile,
-  mode: 'audit' | 'enforce',
+  mode: ImmunizationMode,
   applocker: boolean,
   wdac: boolean,
   blockCert = false,
@@ -622,7 +693,7 @@ export async function previewTargetImmunization(
 
 export async function applyTargetImmunization(
   profile: TargetProfile,
-  mode: 'audit' | 'enforce',
+  mode: ImmunizationMode,
   applocker: boolean,
   wdac: boolean,
   blockThumbprints: string[],
@@ -678,7 +749,7 @@ export async function extractCertInfo(filePath: string): Promise<CertInfo> {
 
 export async function applyImmunization(
   rulePackId: string,
-  mode: 'audit' | 'enforce',
+  mode: ImmunizationMode,
   applocker: boolean,
   wdac: boolean,
   thumbprints: string[],

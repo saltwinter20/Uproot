@@ -2,6 +2,7 @@
 import { FileSearch, FolderOpen, List, ScanSearch, X } from 'lucide-vue-next'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
+import { eventInputValue } from '@/lib/events'
 import { t } from '@/lib/i18n'
 import type { EntryMode } from '@/types/view'
 
@@ -68,7 +69,7 @@ const emit = defineEmits<{
           <div class="relative flex flex-1 items-center">
             <input
               :value="targetPathInput"
-              @input="emit('update:targetPathInput', ($event.target as HTMLInputElement).value)"
+              @input="emit('update:targetPathInput', eventInputValue($event))"
               type="text"
               :placeholder="t('例如 C:\\Users\\Alice\\Desktop\\某某软件.lnk')"
               class="h-10 w-full rounded-md border bg-background px-3 pr-8 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"

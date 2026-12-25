@@ -110,7 +110,7 @@ const detailCount = computed(() => {
       class="flex items-start gap-2 rounded-md bg-amber-500/8 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
     >
       <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-      <span class="min-w-0 flex-1">{{ localizeTargetNote(targetAnalysis.notes[0]) }}</span>
+      <span class="min-w-0 flex-1">{{ localizeTargetNote(targetAnalysis.notes.at(0) ?? '') }}</span>
     </div>
 
     <div v-if="targetAnalysis && targetModeActive && showDetails" class="grid grid-cols-12 gap-4 border-t pt-3">
@@ -135,7 +135,7 @@ const detailCount = computed(() => {
           <div class="min-w-0">
             <div class="text-muted-foreground">{{ t('卸载注册表') }}</div>
             <div class="truncate font-mono" :title="targetAnalysis.profile.installed_registry_keys.join(' · ')">
-              {{ targetAnalysis.profile.installed_registry_keys[0] || t('未匹配') }}
+              {{ targetAnalysis.profile.installed_registry_keys.at(0) || t('未匹配') }}
             </div>
           </div>
         </div>

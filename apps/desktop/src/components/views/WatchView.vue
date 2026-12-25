@@ -3,6 +3,7 @@ import { Activity } from 'lucide-vue-next'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
+import { eventNumberValue } from '@/lib/events'
 import { t } from '@/lib/i18n'
 import type { ForensicEvent } from '@/types/uproot'
 
@@ -30,7 +31,7 @@ const emit = defineEmits<{
       <div class="flex items-center gap-2">
         <select
           :value="sinceMinutes"
-          @change="emit('update:sinceMinutes', Number(($event.target as HTMLSelectElement).value))"
+          @change="emit('update:sinceMinutes', eventNumberValue($event, sinceMinutes))"
           class="h-9 rounded-md border bg-background px-3 text-sm"
         >
           <option :value="60">{{ t('最近 1 小时') }}</option>

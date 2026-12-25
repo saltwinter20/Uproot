@@ -10,9 +10,14 @@ import {
   rollbackImmunization,
 } from '@/lib/api'
 import { t } from '@/lib/i18n'
-import { hasValidImmunizeSelection, parseThumbprints } from '@/lib/workbench'
+import {
+  hasValidImmunizeSelection,
+  parseThumbprints,
+  validateThumbprintFormat,
+} from '@/lib/workbench'
 import type {
   CertInfo,
+  ImmunizationMode,
   ImmunizationPreview,
   ImmunizationStateInfo,
   SystemStatus,
@@ -32,7 +37,7 @@ interface ImmunizationDeps {
   askConfirm: (opts: ConfirmDialogState) => void
 }
 
-function modeLabel(mode: 'audit' | 'enforce'): string {
+function modeLabel(mode: ImmunizationMode): string {
   return mode === 'enforce' ? t('强制 (Enforce)') : t('审计 (Audit)')
 }
 
@@ -40,7 +45,7 @@ export function useImmunization(deps: ImmunizationDeps) {
   const immunizePreview = ref<ImmunizationPreview | null>(null)
   const immPreviewStale = ref(false)
   const immRulePackId = ref('qihoo-360')
-  const immMode = ref<'audit' | 'enforce'>('audit')
+  const immMode = ref<ImmunizationMode>('audit')
   const immAppLocker = ref(true)
   const immWdac = ref(true)
   const immThumbprints = ref('')
@@ -51,7 +56,7 @@ export function useImmunization(deps: ImmunizationDeps) {
 
   const targetImmPreview = ref<ImmunizationPreview | null>(null)
   const targetImmPreviewStale = ref(false)
-  const targetImmMode = ref<'audit' | 'enforce'>('audit')
+  const targetImmMode = ref<ImmunizationMode>('audit')
   const targetBlockCert = ref(false)
 
   function clearTargetPreview() {
@@ -59,11 +64,22 @@ export function useImmunization(deps: ImmunizationDeps) {
     targetImmPreviewStale.value = false
   }
 
+  function validateThumbprintsInput(tps: string[]): boolean {
+    const invalid = tps.filter((tp) => !validateThumbprintFormat(tp))
+    if (invalid.length > 0) {
+      deps.errorMsg.value = t('证书指纹格式无效（需为 40 位 SHA-1 或 64 位 SHA-256 十六进制）：{list}', {
+        list: invalid.join(', '),
+      })
+      return false
+    }
+    return true
+  }
+
   async function hydrateImmunizationState() {
     try {
       immunizationStateInfo.value = await loadImmunizationState()
     } catch (err) {
-      console.warn('load immunization state failed', err)
+      deps.errorMsg.value = t('读取策略防护状态失败：{error}', { error: String(err) })
     }
   }
 
@@ -206,6 +222,7 @@ export function useImmunization(deps: ImmunizationDeps) {
       deps.errorMsg.value = t('请至少勾选 AppLocker 或 WDAC 其中一个策略模块，或填写证书指纹。')
       return
     }
+    if (!validateThumbprintsInput(tps)) return
     deps.busy.value = true
     deps.errorMsg.value = null
     try {
@@ -226,10 +243,11 @@ export function useImmunization(deps: ImmunizationDeps) {
   }
 
   async function handleApplyImmunize() {
+    const tps = parseThumbprints(immThumbprints.value)
+    if (!validateThumbprintsInput(tps)) return
     deps.busy.value = true
     deps.errorMsg.value = null
     try {
-      const tps = parseThumbprints(immThumbprints.value)
       immunizationStateInfo.value = await applyImmunization(
         immRulePackId.value,
         immMode.value,
@@ -251,6 +269,7 @@ export function useImmunization(deps: ImmunizationDeps) {
       deps.errorMsg.value = t('请至少勾选 AppLocker 或 WDAC 其中一个策略模块，或填写证书指纹。')
       return
     }
+    if (!validateThumbprintsInput(tps)) return
     if (immunizePreview.value && immPreviewStale.value) {
       deps.errorMsg.value = t('预览已过期：设置已更改，请重新生成预览后再应用。')
       return

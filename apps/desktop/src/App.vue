@@ -43,6 +43,7 @@ import {
   listRulePacks,
   loadLastSession,
 } from '@/lib/api'
+import { getDroppedFilePath } from '@/lib/events'
 import { initLocale, t } from '@/lib/i18n'
 import type { ForensicEvent, RulePackSummary, SystemStatus } from '@/types/uproot'
 import type { NavItem, NavTab } from '@/types/view'
@@ -135,10 +136,9 @@ function handleBrowserDrop(ev: DragEvent) {
     activeTab.value = 'scan'
     wb.entryMode.value = 'target'
   }
-  const file = ev.dataTransfer?.files?.[0]
+  const file = ev.dataTransfer?.files.item(0)
   if (!file) return
-  const anyFile = file as File & { path?: string }
-  const path = anyFile.path || `C:\\Users\\Alice\\Desktop\\${file.name}`
+  const path = getDroppedFilePath(file) ?? `C:\\Users\\Alice\\Desktop\\${file.name}`
   void wb.requestAnalyzeTarget(path)
 }
 
@@ -158,16 +158,21 @@ async function handleForensics() {
 onMounted(async () => {
   initLocale()
   initTheme()
-  status.value = await getSystemStatus()
-  rulePacks.value = await listRulePacks()
-  if (rulePacks.value.length > 0 && !rulePacks.value.some((p) => p.id === imm.immRulePackId.value)) {
-    imm.immRulePackId.value = rulePacks.value[0].id
+  try {
+    status.value = await getSystemStatus()
+    rulePacks.value = await listRulePacks()
+    const firstPack = rulePacks.value.at(0)
+    if (firstPack && !rulePacks.value.some((p) => p.id === imm.immRulePackId.value)) {
+      imm.immRulePackId.value = firstPack.id
+    }
+  } catch (err) {
+    errorMsg.value = t('初始化应用失败：{error}', { error: String(err) })
   }
   await imm.hydrateImmunizationState()
   try {
     wb.hydrateFromSession(await loadLastSession())
   } catch (err) {
-    console.warn('load last session failed', err)
+    errorMsg.value = t('恢复上次会话失败：{error}', { error: String(err) })
   }
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     try {
@@ -178,14 +183,15 @@ onMounted(async () => {
         else if (payload.type === 'leave') wb.dragActive.value = false
         else if (payload.type === 'drop') {
           wb.dragActive.value = false
-          if (payload.paths.length > 0) {
+          const firstPath = payload.paths.at(0)
+          if (firstPath) {
             if (activeTab.value === 'immunize') {
-              imm.certFilePath.value = payload.paths[0]
+              imm.certFilePath.value = firstPath
               showToast(t('已填入证书样本路径，可点击「提取指纹」。'))
             } else {
               activeTab.value = 'scan'
               wb.entryMode.value = 'target'
-              void wb.requestAnalyzeTarget(payload.paths[0])
+              void wb.requestAnalyzeTarget(firstPath)
             }
           }
         }

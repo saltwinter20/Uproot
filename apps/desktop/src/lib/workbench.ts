@@ -1,9 +1,11 @@
 import type {
   CleanupPlan,
   Finding,
+  LastSession,
   RemoveReport,
   ScanReport,
   TargetAnalysis,
+  TargetSeed,
   VerifyReport,
 } from '@/types/uproot'
 import type {
@@ -37,7 +39,7 @@ export function idsForStrength(report: ScanReport, strength: Strength): string[]
       }
       if (strength === 'standard') {
         if (f.kind === 'registry_leftover') return false
-        if (f.kind === 'cache_installer' && f.extra?.source_candidate !== true) return false
+        if (f.kind === 'cache_installer' && f.extra?.['source_candidate'] !== true) return false
         return true
       }
       return true
@@ -212,4 +214,38 @@ export function hasValidImmunizeSelection(
   thumbprints: string[],
 ): boolean {
   return applocker || wdac || thumbprints.length > 0
+}
+
+export function extractSeedPath(seed: TargetSeed | null | undefined): string {
+  if (!seed) return ''
+  if (seed.kind === 'path' || seed.kind === 'shortcut') return seed.path
+  if (seed.kind === 'process') return seed.executable_path ?? ''
+  return seed.install_location ?? ''
+}
+
+export function sanitizeSession(session: LastSession): LastSession {
+  const target =
+    session.target &&
+    session.target.profile &&
+    session.target.report &&
+    Array.isArray(session.target.report.findings)
+      ? session.target
+      : null
+  const scan =
+    session.scan && Array.isArray(session.scan.findings) ? session.scan : null
+  const plan =
+    session.plan &&
+    Array.isArray(session.plan.selected_ids) &&
+    Array.isArray(session.plan.items)
+      ? session.plan
+      : null
+  const remove =
+    session.remove &&
+    Array.isArray(session.remove.outcomes) &&
+    Array.isArray(session.remove.deferred_items)
+      ? session.remove
+      : null
+  const verify =
+    session.verify && Array.isArray(session.verify.entries) ? session.verify : null
+  return { target, scan, plan, remove, verify }
 }

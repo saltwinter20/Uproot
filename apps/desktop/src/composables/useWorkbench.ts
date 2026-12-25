@@ -8,10 +8,12 @@ import {
   computeRemoveSummary,
   computeVerifyStepWarning,
   computeWorkflowStep,
+  extractSeedPath,
   groupAndFilterFindings,
   idsForStrength,
   isTargetModeActive,
   resolveFailedFindings,
+  sanitizeSession,
   selectRemovableIds,
 } from '@/lib/workbench'
 import {
@@ -175,7 +177,9 @@ export function useWorkbench(deps: WorkbenchDeps) {
     showTargetDetails.value = false
     sessionRestored.value = false
     if (clearPersisted) {
-      void clearSession().catch((err) => console.warn('clear session failed', err))
+      void clearSession().catch((err: unknown) => {
+        deps.errorMsg.value = t('清空上次会话记录失败：{error}', { error: String(err) })
+      })
     }
   }
 
@@ -192,7 +196,7 @@ export function useWorkbench(deps: WorkbenchDeps) {
     verifyReport.value = null
     selectedIds.value = new Set(idsForStrength(analysis.report, targetStrength.value))
     expandedGroups.value = new Set(allGroupNames.value)
-    activeFinding.value = analysis.report.findings[0] ?? null
+    activeFinding.value = analysis.report.findings.at(0) ?? null
     findingsQuery.value = ''
     findingsFilter.value = 'all'
     showTargetDetails.value = false
@@ -290,7 +294,7 @@ export function useWorkbench(deps: WorkbenchDeps) {
       deps.clearTargetImmPreview()
       selectedIds.value = new Set()
       expandedGroups.value = new Set(allGroupNames.value)
-      activeFinding.value = rep.findings[0] ?? null
+      activeFinding.value = rep.findings.at(0) ?? null
       sessionRestored.value = false
       deps.showToast(t('扫描完成：共发现 {count} 项，请勾选要清理的项目', { count: rep.findings.length }))
     } catch (e) {
@@ -352,22 +356,21 @@ export function useWorkbench(deps: WorkbenchDeps) {
   }
 
   function hydrateFromSession(session: LastSession) {
-    const hasAny = !!(session.target || session.scan || session.plan || session.remove || session.verify)
-    if (!hasAny) return
-    targetAnalysis.value = session.target ?? null
-    if (session.target) {
+    const { target, scan, plan, remove, verify } = sanitizeSession(session)
+    if (!target && !scan && !plan && !remove && !verify) return
+    targetAnalysis.value = target
+    if (target) {
       entryMode.value = 'target'
-      scanReport.value = session.scan ?? session.target.report
-      const seed = session.target.seed as { path?: string } | null
-      targetPathInput.value = seed?.path || ''
+      scanReport.value = scan ?? target.report
+      targetPathInput.value = extractSeedPath(target.seed)
     } else {
       entryMode.value = 'rulepack'
-      scanReport.value = session.scan ?? null
+      scanReport.value = scan
     }
-    cleanupPlan.value = session.plan ?? null
-    removeReport.value = session.remove ?? null
-    verifyReport.value = session.verify ?? null
-    verifyProfile.value = session.remove && session.target ? session.target.profile : null
+    cleanupPlan.value = plan
+    removeReport.value = remove
+    verifyReport.value = verify
+    verifyProfile.value = remove && target ? target.profile : null
     dryRunReport.value = null
     if (scanReport.value) {
       selectedIds.value = cleanupPlan.value
@@ -376,7 +379,7 @@ export function useWorkbench(deps: WorkbenchDeps) {
           ? new Set(idsForStrength(targetAnalysis.value.report, targetStrength.value))
           : new Set()
       expandedGroups.value = new Set(allGroupNames.value)
-      activeFinding.value = scanReport.value.findings[0] ?? null
+      activeFinding.value = scanReport.value.findings.at(0) ?? null
     }
     sessionRestored.value = true
   }

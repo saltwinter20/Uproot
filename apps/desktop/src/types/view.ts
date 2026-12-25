@@ -1,3 +1,4 @@
+import type { Component } from 'vue'
 import type { ActionOutcome, Finding } from '@/types/uproot'
 
 export type NavTab = 'scan' | 'verify' | 'safemode' | 'immunize' | 'watch' | 'rules'
@@ -9,7 +10,7 @@ export type PickerTab = 'shortcuts' | 'installed' | 'processes'
 export interface NavItem {
   id: NavTab
   label: string
-  icon: unknown
+  icon: Component
 }
 
 export interface ConfirmDialogState {

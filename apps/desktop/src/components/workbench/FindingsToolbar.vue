@@ -2,6 +2,7 @@
 import { SlidersHorizontal, X } from 'lucide-vue-next'
 import Button from '@/components/ui/Button.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
+import { eventInputValue } from '@/lib/events'
 import { t } from '@/lib/i18n'
 import type { FindingFilter, FindingStats, Strength } from '@/types/view'
 
@@ -97,7 +98,7 @@ const emit = defineEmits<{
       <div class="relative flex items-center">
         <input
           :value="findingsQuery"
-          @input="emit('update:findingsQuery', ($event.target as HTMLInputElement).value)"
+          @input="emit('update:findingsQuery', eventInputValue($event))"
           type="text"
           :placeholder="t('搜索…')"
           class="h-8 w-44 rounded-md border bg-card px-2.5 pr-7 text-xs focus:outline-none focus:ring-2 focus:ring-ring"

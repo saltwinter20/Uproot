@@ -4,9 +4,11 @@ import Alert from '@/components/ui/Alert.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
+import { eventInputValue } from '@/lib/events'
 import { t } from '@/lib/i18n'
 import type {
   CertInfo,
+  ImmunizationMode,
   ImmunizationPreview,
   ImmunizationStateInfo,
   RulePackSummary,
@@ -15,7 +17,7 @@ import type {
 defineProps<{
   rulePacks: RulePackSummary[]
   rulePackId: string
-  mode: 'audit' | 'enforce'
+  mode: ImmunizationMode
   applocker: boolean
   wdac: boolean
   thumbprints: string
@@ -29,7 +31,7 @@ defineProps<{
 
 const emit = defineEmits<{
   'update:rulePackId': [value: string]
-  'update:mode': [value: 'audit' | 'enforce']
+  'update:mode': [value: ImmunizationMode]
   'update:applocker': [value: boolean]
   'update:wdac': [value: boolean]
   'update:thumbprints': [value: string]
@@ -41,7 +43,7 @@ const emit = defineEmits<{
   rollback: []
 }>()
 
-function modeLabel(mode: 'audit' | 'enforce'): string {
+function modeLabel(mode: ImmunizationMode): string {
   return mode === 'enforce' ? t('强制 (Enforce)') : t('审计 (Audit)')
 }
 </script>
@@ -59,7 +61,7 @@ function modeLabel(mode: 'audit' | 'enforce'): string {
       <label class="block font-medium">{{ t('请选择规则包') }}</label>
       <select
         :value="rulePackId"
-        @change="emit('update:rulePackId', ($event.target as HTMLSelectElement).value)"
+        @change="emit('update:rulePackId', eventInputValue($event))"
         class="h-9 w-full max-w-md rounded-md border bg-background px-3 text-sm"
       >
         <option v-for="pack in rulePacks" :key="pack.id" :value="pack.id">
@@ -98,7 +100,7 @@ function modeLabel(mode: 'audit' | 'enforce'): string {
       <div class="flex gap-2">
         <input
           :value="certFilePath"
-          @input="emit('update:certFilePath', ($event.target as HTMLInputElement).value)"
+          @input="emit('update:certFilePath', eventInputValue($event))"
           type="text"
           :placeholder="t('例如 C:\\Downloads\\360se_setup.exe')"
           class="h-9 flex-1 rounded-md border bg-background px-3 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
@@ -117,7 +119,7 @@ function modeLabel(mode: 'audit' | 'enforce'): string {
       <label class="block text-sm font-medium">{{ t('已核验的证书指纹（SHA-1 / SHA-256，可选，逗号或换行分隔）') }}</label>
       <textarea
         :value="thumbprints"
-        @input="emit('update:thumbprints', ($event.target as HTMLTextAreaElement).value)"
+        @input="emit('update:thumbprints', eventInputValue($event))"
         rows="2"
         :placeholder="t('留空则不生成证书黑名单；仅填入你从真实签名文件提取并核验过的指纹')"
         class="w-full rounded-md border bg-background px-3 py-2 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
