@@ -10,7 +10,6 @@ use uproot_core::model::{
 };
 use uproot_core::planner::{build_plan, PlanOptions};
 use uproot_core::platform::default_adapter;
-#[cfg(windows)]
 use uproot_core::report::{read_json, write_json};
 use uproot_core::rules::load_rule_packs;
 use uproot_core::safemode::{cancel_safemode as core_cancel_safemode, prepare_safemode_stage};
@@ -20,7 +19,7 @@ use uproot_core::target::{
 };
 use uproot_core::verifier::verify_after_removal;
 use uproot_core::watch::inspect_recent_forensics;
-use serde::Serialize;
+use serde::{de::DeserializeOwned, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize)]
@@ -66,6 +65,15 @@ struct ImmunizationPreview {
     used_uac_worker: bool,
 }
 
+#[derive(Serialize)]
+struct LastSession {
+    target: Option<TargetAnalysis>,
+    scan: Option<ScanReport>,
+    plan: Option<CleanupPlan>,
+    remove: Option<RemoveReport>,
+    verify: Option<VerifyReport>,
+}
+
 fn data_dir() -> PathBuf {
     #[cfg(windows)]
     {
@@ -74,6 +82,80 @@ fn data_dir() -> PathBuf {
         }
     }
     std::env::temp_dir().join("uproot")
+}
+
+fn session_path(name: &str) -> PathBuf {
+    data_dir().join(name)
+}
+
+fn read_session<T: DeserializeOwned>(name: &str) -> Option<T> {
+    let path = session_path(name);
+    if !path.exists() {
+        return None;
+    }
+    read_json::<T>(&path).ok()
+}
+
+fn save_session<T: Serialize>(name: &str, value: &T) -> Result<(), String> {
+    write_json(&session_path(name), value).map_err(|e| e.to_string())
+}
+
+fn clear_session_files(names: &[&str]) {
+    for name in names {
+        let _ = std::fs::remove_file(session_path(name));
+    }
+}
+
+fn save_rule_scan_session(report: &ScanReport) -> Result<(), String> {
+    save_session("scan.json", report)?;
+    clear_session_files(&["target.json", "plan.json", "remove.json", "verify.json"]);
+    Ok(())
+}
+
+fn save_target_session(analysis: &TargetAnalysis) -> Result<(), String> {
+    save_session("target.json", analysis)?;
+    save_session("scan.json", &analysis.report)?;
+    clear_session_files(&["plan.json", "remove.json", "verify.json"]);
+    Ok(())
+}
+
+fn save_remove_session(report: &RemoveReport) -> Result<(), String> {
+    save_session("remove.json", report)?;
+    clear_session_files(&["verify.json"]);
+    Ok(())
+}
+
+fn save_verify_session(report: &VerifyReport) -> Result<(), String> {
+    save_session("verify.json", report)
+}
+
+#[tauri::command]
+fn load_last_session() -> Result<LastSession, String> {
+    let target: Option<TargetAnalysis> =
+        read_session::<TargetAnalysis>("target.json").filter(|t| t.report.verify_hash());
+    let scan: Option<ScanReport> = if let Some(t) = &target {
+        Some(t.report.clone())
+    } else {
+        read_session::<ScanReport>("scan.json").filter(|s| s.verify_hash())
+    };
+    let plan: Option<CleanupPlan> = read_session::<CleanupPlan>("plan.json").filter(|p| {
+        let hash_ok = uproot_core::planner::verify_plan_integrity(p).is_ok();
+        let scan_ok = scan
+            .as_ref()
+            .map(|s| s.report_id == p.scan_report_id)
+            .unwrap_or(true);
+        hash_ok && scan_ok
+    });
+    let remove: Option<RemoveReport> =
+        read_session::<RemoveReport>("remove.json").filter(|r| !r.dry_run);
+    let verify: Option<VerifyReport> = read_session::<VerifyReport>("verify.json");
+    Ok(LastSession {
+        target,
+        scan,
+        plan,
+        remove,
+        verify,
+    })
 }
 
 /// Locates the bundled headless `uproot-cli.exe` sidecar next to the GUI binary.
@@ -206,7 +288,9 @@ fn list_rule_packs() -> Result<Vec<RulePackSummary>, String> {
 fn run_scan() -> Result<ScanReport, String> {
     let packs = load_rule_packs(&[]).map_err(|e| e.to_string())?;
     let adapter = default_adapter();
-    scan_system(adapter.as_ref(), &packs).map_err(|e| e.to_string())
+    let report = scan_system(adapter.as_ref(), &packs).map_err(|e| e.to_string())?;
+    save_rule_scan_session(&report)?;
+    Ok(report)
 }
 
 #[tauri::command]
@@ -216,7 +300,7 @@ fn build_cleanup_plan(
     run_uninstallers: bool,
     create_restore_point: bool,
 ) -> Result<CleanupPlan, String> {
-    build_plan(
+    let plan = build_plan(
         &report,
         &PlanOptions {
             select_all_removable: false,
@@ -227,7 +311,9 @@ fn build_cleanup_plan(
             ..Default::default()
         },
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    save_session("plan.json", &plan)?;
+    Ok(plan)
 }
 
 #[tauri::command]
@@ -260,10 +346,12 @@ fn execute_cleanup_plan(plan: CleanupPlan, dry_run: bool) -> Result<RemoveReport
             "--confirm".to_string(),
         ];
         run_cli_elevated(&cli_exe, &args)?;
-        return read_json::<RemoveReport>(&out_path).map_err(|e| e.to_string());
+        let report = read_json::<RemoveReport>(&out_path).map_err(|e| e.to_string())?;
+        save_remove_session(&report)?;
+        return Ok(report);
     }
 
-    execute_plan(
+    let report = execute_plan(
         adapter.as_ref(),
         &plan,
         &ExecuteOptions {
@@ -271,7 +359,11 @@ fn execute_cleanup_plan(plan: CleanupPlan, dry_run: bool) -> Result<RemoveReport
             backup_root,
         },
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if !dry_run {
+        save_remove_session(&report)?;
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -298,7 +390,9 @@ fn run_verify(previous: RemoveReport) -> Result<VerifyReport, String> {
     let packs = load_rule_packs(&[]).map_err(|e| e.to_string())?;
     let adapter = default_adapter();
     let fresh = scan_system(adapter.as_ref(), &packs).map_err(|e| e.to_string())?;
-    Ok(verify_after_removal(&previous, &fresh))
+    let report = verify_after_removal(&previous, &fresh);
+    save_verify_session(&report)?;
+    Ok(report)
 }
 
 #[tauri::command]
@@ -520,14 +614,18 @@ fn analyze_target_cmd(path: String) -> Result<TargetAnalysis, String> {
     } else {
         TargetSeed::Path { path }
     };
-    analyze_target(adapter.as_ref(), seed).map_err(|e| e.to_string())
+    let analysis = analyze_target(adapter.as_ref(), seed).map_err(|e| e.to_string())?;
+    save_target_session(&analysis)?;
+    Ok(analysis)
 }
 
 #[tauri::command]
 fn run_target_verify(previous: RemoveReport, profile: TargetProfile) -> Result<VerifyReport, String> {
     let adapter = default_adapter();
     let fresh = scan_target(adapter.as_ref(), &profile).map_err(|e| e.to_string())?;
-    Ok(verify_after_removal(&previous, &fresh))
+    let report = verify_after_removal(&previous, &fresh);
+    save_verify_session(&report)?;
+    Ok(report)
 }
 
 #[tauri::command]
@@ -611,6 +709,7 @@ pub fn run() {
             apply_immunization_cmd,
             rollback_immunization_cmd,
             collect_forensic_events,
+            load_last_session,
             analyze_target_cmd,
             run_target_verify,
             preview_target_immunization,
