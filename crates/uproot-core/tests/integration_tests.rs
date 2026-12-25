@@ -225,7 +225,7 @@ fn test_full_lifecycle_execute_safemode_verify_and_restore() {
     let pack = RulePack::default_qihoo_360().unwrap();
 
     // 1. Scan & Plan
-    let scan = scan_system(&adapter, &[pack.clone()]).unwrap();
+    let scan = scan_system(&adapter, std::slice::from_ref(&pack)).unwrap();
     let plan = build_plan(
         &scan,
         &PlanOptions {
@@ -326,7 +326,7 @@ fn test_full_lifecycle_execute_safemode_verify_and_restore() {
 fn test_verify_detects_newly_appeared_resurrection() {
     let adapter = MockSystemAdapter::demo_qihoo_environment();
     let pack = RulePack::default_qihoo_360().unwrap();
-    let scan = scan_system(&adapter, &[pack.clone()]).unwrap();
+    let scan = scan_system(&adapter, std::slice::from_ref(&pack)).unwrap();
     let plan = build_plan(
         &scan,
         &PlanOptions {

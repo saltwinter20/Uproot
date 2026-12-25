@@ -73,12 +73,10 @@ pub fn select_removable(
                                 .unwrap_or("受保护项");
                             render::warn(&format!("#{n:02} 受保护，已跳过（{reason}）"));
                         }
-                        Some((_, f)) => {
-                            if !ids.contains(&f.id) {
-                                ids.push(f.id.clone());
-                            }
+                        Some((_, f)) if !ids.contains(&f.id) => {
+                            ids.push(f.id.clone());
                         }
-                        None => {}
+                        _ => {}
                     }
                 }
                 if ids.is_empty() {
