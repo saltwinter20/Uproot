@@ -6,7 +6,7 @@ const STORAGE_KEY = 'uproot-locale'
 
 const en: Record<string, string> = {
   // Sidebar / app chrome
-  '卸载残留清理与启动项审计 v0.2': 'Leftover cleanup & startup audit v0.2',
+  '卸载残留清理与启动项审计 v0.3': 'Leftover cleanup & startup audit v0.3',
   'Uproot — Windows 卸载残留清理与启动项审计': 'Uproot — Windows leftover cleanup & startup audit',
   '清理工作台': 'Cleanup Workbench',
   '重启复检': 'Post-reboot Verify',
@@ -95,6 +95,7 @@ const en: Record<string, string> = {
   '未定位到安装目录（仅快捷方式 / 推广入口）':
     'No install directory found (shortcut / promo entry only)',
   '粘贴新的快捷方式 / 路径': 'Paste a new shortcut / path',
+  '拖入新文件或粘贴路径可重新分析其他目标': 'Drop a new file or paste a path to analyze another target',
   '分析': 'Analyze',
   '规则包扫描为完全只读操作，不会修改任何文件、注册表或服务。浏览器书签与个人资料默认受保护。':
     'Rule-pack scanning is read-only and never modifies files, registry or services. Bookmarks and profile data are protected by default.',
@@ -121,6 +122,11 @@ const en: Record<string, string> = {
   '疑似本地源头': 'Suspected local sources',
   '{count} 项': '{count} item(s)',
   '未发现明显的本地源头或重建机制候选。': 'No obvious local source or rebuild mechanism candidates found.',
+  '目标详情与源头': 'Target details & sources',
+  '收起目标详情': 'Hide target details',
+  '策略防护预览': 'Policy preview',
+  '疑似源头': 'Suspected sources',
+  '{count} 项提示': '{count} note(s)',
   '纳入标准方案': 'Included in Standard',
   '仅提示': 'Hint only',
   '按“彻底”方案勾选全部源头与残留': 'Select all sources and leftovers with the Thorough plan',

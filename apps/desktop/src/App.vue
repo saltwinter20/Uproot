@@ -102,6 +102,7 @@ const targetAnalysis = ref<TargetAnalysis | null>(null)
 const targetStrength = ref<Strength>('standard')
 const targetPathInput = ref('')
 const dragActive = ref(false)
+const showTargetDetails = ref(false)
 const verifyProfile = ref<TargetProfile | null>(null)
 
 const selectedIds = ref<Set<string>>(new Set())
@@ -417,6 +418,7 @@ function resetWorkbench(mode: EntryMode) {
   selectedIds.value = new Set()
   expandedGroups.value = new Set()
   activeFinding.value = null
+  showTargetDetails.value = false
   sessionRestored.value = false
 }
 
@@ -442,6 +444,7 @@ async function handleAnalyzeTarget(path: string) {
     selectedIds.value = new Set(idsForStrength(analysis.report, targetStrength.value))
     expandedGroups.value = new Set(groupedFindings.value.map((g) => g.productName))
     activeFinding.value = analysis.report.findings[0] ?? null
+    showTargetDetails.value = false
     sessionRestored.value = false
     showToast(
       t('已分析目标：{name}（关联 {count} 项，已按标准方案预设勾选）', {
@@ -1000,7 +1003,7 @@ onBeforeUnmount(() => {
         <img src="/favicon.png" alt="Uproot icon" class="h-8 w-8 rounded-lg shadow-xs" />
         <div class="min-w-0">
           <div class="truncate text-sm font-semibold tracking-tight">Uproot</div>
-          <div class="truncate text-[11px] text-muted-foreground">{{ t('卸载残留清理与启动项审计 v0.2') }}</div>
+          <div class="truncate text-[11px] text-muted-foreground">{{ t('卸载残留清理与启动项审计 v0.3') }}</div>
         </div>
       </div>
       <nav class="flex-1 space-y-1 p-3">
@@ -1094,13 +1097,13 @@ onBeforeUnmount(() => {
 
         <!-- ================= 清理工作台 ================= -->
         <template v-if="activeTab === 'scan'">
-          <!-- Four-step workflow bar -->
-          <Card class="p-4">
-            <div class="grid grid-cols-4 gap-3">
+          <!-- Four-step workflow bar (compact) -->
+          <Card class="p-2">
+            <div class="grid grid-cols-4 gap-2">
               <div
                 v-for="step in workflowSteps"
                 :key="step.n"
-                class="rounded-lg border p-3 transition-colors"
+                class="flex min-w-0 items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors"
                 :class="
                   step.n < workflowStep
                     ? 'border-emerald-500/30 bg-emerald-500/5'
@@ -1109,26 +1112,26 @@ onBeforeUnmount(() => {
                       : 'border-border bg-muted/20 opacity-75'
                 "
               >
-                <div class="flex items-center gap-2">
-                  <span
-                    class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold"
-                    :class="
-                      step.n < workflowStep
-                        ? 'bg-emerald-600 text-white'
-                        : step.n === workflowStep
-                          ? 'bg-primary text-primary-foreground'
-                          : 'bg-muted text-muted-foreground'
-                    "
-                  >{{ step.n }}</span>
-                  <span class="text-sm font-medium">{{ step.title }}</span>
+                <span
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold"
+                  :class="
+                    step.n < workflowStep
+                      ? 'bg-emerald-600 text-white'
+                      : step.n === workflowStep
+                        ? 'bg-primary text-primary-foreground'
+                        : 'bg-muted text-muted-foreground'
+                  "
+                >{{ step.n }}</span>
+                <div class="min-w-0">
+                  <div class="truncate text-xs font-semibold">{{ step.title }}</div>
+                  <div class="truncate text-[11px] text-muted-foreground" :title="step.desc">{{ step.desc }}</div>
                 </div>
-                <div class="mt-1 text-xs text-muted-foreground">{{ step.desc }}</div>
               </div>
             </div>
           </Card>
 
           <!-- Entry mode + target/rule-pack entry -->
-          <Card class="space-y-4 p-4">
+          <Card class="space-y-3 p-3">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="inline-flex rounded-lg border bg-muted/40 p-1">
                 <button
@@ -1160,20 +1163,20 @@ onBeforeUnmount(() => {
             <template v-if="entryMode === 'target'">
               <div
                 v-if="!targetAnalysis"
-                class="rounded-xl border-2 border-dashed p-7 text-center transition-colors"
+                class="rounded-xl border-2 border-dashed p-5 text-center transition-colors"
                 :class="dragActive ? 'border-primary bg-primary/5' : 'border-border'"
                 @dragover.prevent="dragActive = true"
                 @dragleave.prevent="dragActive = false"
                 @drop.prevent="handleBrowserDrop"
               >
-                <div class="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary">
-                  <FileSearch class="h-5 w-5" />
+                <div class="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-primary/10 text-primary">
+                  <FileSearch class="h-4 w-4" />
                 </div>
-                <div class="mt-2 text-base font-semibold">{{ t('把桌面快捷方式、.url、.exe 或文件夹拖到这里') }}</div>
-                <p class="mx-auto mt-1 max-w-2xl text-sm text-muted-foreground">
+                <div class="mt-2 text-sm font-semibold">{{ t('把桌面快捷方式、.url、.exe 或文件夹拖到这里') }}</div>
+                <p class="mx-auto mt-1 max-w-2xl text-xs text-muted-foreground">
                   {{ t('自动识别目标软件、关联痕迹、持久化机制与本地源头，并给出保守 / 标准 / 彻底三档清理方案。') }}
                 </p>
-                <div class="mx-auto mt-4 flex max-w-2xl flex-col gap-2 sm:flex-row">
+                <div class="mx-auto mt-3 flex max-w-2xl flex-col gap-2 sm:flex-row">
                   <input
                     v-model="targetPathInput"
                     type="text"
@@ -1186,7 +1189,7 @@ onBeforeUnmount(() => {
                     {{ t('开始分析') }}
                   </Button>
                 </div>
-                <div class="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
+                <div class="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
                   <span v-if="status?.runtime_mode === 'tauri'">{{ t('Tauri 客户端支持从资源管理器直接拖入文件，自动读取完整路径。') }}</span>
                   <span v-else>{{ t('浏览器预览模式可拖入文件、输入路径，或使用示例数据。') }}</span>
                   <Button
@@ -1202,40 +1205,24 @@ onBeforeUnmount(() => {
               </div>
               <div
                 v-else
-                class="rounded-lg border p-3 space-y-2"
+                class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2"
                 :class="dragActive ? 'border-primary bg-primary/5' : 'bg-muted/20'"
                 @dragover.prevent="dragActive = true"
                 @dragleave.prevent="dragActive = false"
                 @drop.prevent="handleBrowserDrop"
               >
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                  <div class="min-w-0">
-                    <div class="text-xs text-muted-foreground">{{ t('当前目标（可拖入新文件或粘贴路径重新分析）') }}</div>
-                    <div class="mt-1 flex flex-wrap items-center gap-2">
-                      <span class="font-semibold">{{ targetAnalysis.profile.display_name }}</span>
-                      <Badge :variant="targetAnalysis.profile.identity_confidence >= 70 ? 'success' : 'warning'">
-                        {{ t('置信度 {score}/100', { score: targetAnalysis.profile.identity_confidence }) }}
-                      </Badge>
-                      <Badge :variant="targetAnalysis.profile.signer_subject ? 'success' : 'destructive'">
-                        {{ targetAnalysis.profile.signer_subject ? t('有效签名') : targetAnalysis.profile.signer_status || t('未签名') }}
-                      </Badge>
-                    </div>
-                    <div class="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                      {{ targetAnalysis.profile.install_root || t('未定位到安装目录（仅快捷方式 / 推广入口）') }}
-                    </div>
-                  </div>
-                  <div class="flex min-w-[280px] flex-1 items-center gap-2 sm:flex-none">
-                    <input
-                      v-model="targetPathInput"
-                      type="text"
-                      :placeholder="t('粘贴新的快捷方式 / 路径')"
-                      class="h-9 flex-1 rounded-md border bg-background px-3 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
-                      @keyup.enter="requestAnalyzeTarget(targetPathInput)"
-                    />
-                    <Button size="sm" :disabled="busy || !targetPathInput.trim()" @click="requestAnalyzeTarget(targetPathInput)">
-                      {{ t('分析') }}
-                    </Button>
-                  </div>
+                <div class="text-xs text-muted-foreground">{{ t('拖入新文件或粘贴路径可重新分析其他目标') }}</div>
+                <div class="flex min-w-[280px] flex-1 items-center gap-2 sm:flex-none">
+                  <input
+                    v-model="targetPathInput"
+                    type="text"
+                    :placeholder="t('粘贴新的快捷方式 / 路径')"
+                    class="h-8 flex-1 rounded-md border bg-background px-3 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
+                    @keyup.enter="requestAnalyzeTarget(targetPathInput)"
+                  />
+                  <Button size="sm" :disabled="busy || !targetPathInput.trim()" @click="requestAnalyzeTarget(targetPathInput)">
+                    {{ t('分析') }}
+                  </Button>
                 </div>
               </div>
             </template>
@@ -1261,40 +1248,61 @@ onBeforeUnmount(() => {
             </template>
           </Card>
 
-          <!-- Target identity + sources + alternatives -->
-          <div v-if="targetAnalysis && targetModeActive" class="grid grid-cols-12 gap-5">
-            <div class="col-span-7 space-y-4">
-              <Card class="space-y-3 p-4">
-                <div class="flex items-start justify-between gap-3">
-                  <div class="min-w-0">
-                    <div class="text-xs text-muted-foreground">{{ t('目标识别结果') }}</div>
-                    <div class="mt-0.5 text-lg font-semibold">{{ targetAnalysis.profile.display_name }}</div>
-                  </div>
-                  <div class="flex flex-wrap items-center justify-end gap-2">
-                    <Badge variant="outline">{{ t('{count} 项痕迹 / 可清理 {removable}', { count: targetStats.total, removable: targetStats.removable }) }}</Badge>
-                    <Badge v-if="targetAnalysis.quick_shortcut_only" variant="warning">{{ t('仅快捷方式 / 推广入口') }}</Badge>
-                  </div>
-                </div>
-                <div class="grid grid-cols-2 gap-3 text-sm">
+          <!-- Compact target summary strip + expandable details -->
+          <Card v-if="targetAnalysis && targetModeActive" class="space-y-3 p-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                <span class="font-semibold">{{ targetAnalysis.profile.display_name }}</span>
+                <Badge :variant="targetAnalysis.profile.identity_confidence >= 70 ? 'success' : 'warning'">
+                  {{ t('置信度 {score}/100', { score: targetAnalysis.profile.identity_confidence }) }}
+                </Badge>
+                <Badge :variant="targetAnalysis.profile.signer_subject ? 'success' : 'destructive'">
+                  {{ targetAnalysis.profile.signer_subject ? t('有效签名') : targetAnalysis.profile.signer_status || t('未签名') }}
+                </Badge>
+                <Badge v-if="targetAnalysis.quick_shortcut_only" variant="warning">{{ t('仅快捷方式 / 推广入口') }}</Badge>
+                <span class="max-w-[380px] truncate font-mono text-xs text-muted-foreground" :title="targetAnalysis.profile.install_root || ''">
+                  {{ targetAnalysis.profile.install_root || t('未定位到安装目录（仅快捷方式 / 推广入口）') }}
+                </span>
+                <span class="text-xs text-muted-foreground">
+                  {{ t('{count} 项痕迹 / 可清理 {removable}', { count: targetStats.total, removable: targetStats.removable }) }}
+                </span>
+                <span v-if="targetAnalysis.notes.length" class="max-w-[360px] truncate text-xs text-amber-600 dark:text-amber-400" :title="localizeTargetNote(targetAnalysis.notes[0])">
+                  ⚠ {{ localizeTargetNote(targetAnalysis.notes[0]) }}
+                </span>
+              </div>
+              <div class="flex shrink-0 items-center gap-2">
+                <Button size="sm" variant="outline" @click="showTargetDetails = !showTargetDetails">
+                  {{ showTargetDetails ? t('收起目标详情') : t('目标详情与源头') }} ({{ targetAnalysis.source_candidates.length }})
+                </Button>
+                <Button v-if="!targetImmPreview" size="sm" variant="outline" :disabled="busy" @click="handleTargetImmunizePreview">
+                  <ShieldCheck class="h-3.5 w-3.5" />
+                  {{ t('策略防护预览') }}
+                </Button>
+              </div>
+            </div>
+
+            <div v-if="showTargetDetails" class="grid grid-cols-12 gap-4 border-t pt-3">
+              <div class="col-span-7 space-y-3">
+                <div class="grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <div class="text-xs text-muted-foreground">{{ t('发布者') }}</div>
-                    <div>{{ targetAnalysis.profile.company_name || t('未知发布者') }}</div>
+                    <div class="text-muted-foreground">{{ t('发布者') }}</div>
+                    <div class="truncate">{{ targetAnalysis.profile.company_name || t('未知发布者') }}</div>
                   </div>
                   <div class="min-w-0">
-                    <div class="text-xs text-muted-foreground">{{ t('可执行文件') }}</div>
-                    <div class="truncate font-mono text-xs" :title="targetAnalysis.profile.exe_paths.join(' · ')">
+                    <div class="text-muted-foreground">{{ t('可执行文件') }}</div>
+                    <div class="truncate font-mono" :title="targetAnalysis.profile.exe_paths.join(' · ')">
                       {{ targetAnalysis.profile.exe_names.join(' · ') || '—' }}
                     </div>
                   </div>
                   <div class="min-w-0">
-                    <div class="text-xs text-muted-foreground">{{ t('安装目录') }}</div>
-                    <div class="truncate font-mono text-xs" :title="targetAnalysis.profile.install_root || ''">
+                    <div class="text-muted-foreground">{{ t('安装目录') }}</div>
+                    <div class="truncate font-mono" :title="targetAnalysis.profile.install_root || ''">
                       {{ targetAnalysis.profile.install_root || '—' }}
                     </div>
                   </div>
                   <div class="min-w-0">
-                    <div class="text-xs text-muted-foreground">{{ t('卸载注册表') }}</div>
-                    <div class="truncate font-mono text-xs" :title="targetAnalysis.profile.installed_registry_keys.join(' · ')">
+                    <div class="text-muted-foreground">{{ t('卸载注册表') }}</div>
+                    <div class="truncate font-mono" :title="targetAnalysis.profile.installed_registry_keys.join(' · ')">
                       {{ targetAnalysis.profile.installed_registry_keys[0] || t('未匹配') }}
                     </div>
                   </div>
@@ -1303,159 +1311,119 @@ onBeforeUnmount(() => {
                   <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
                   <span>{{ localizeTargetNote(note) }}</span>
                 </Alert>
-              </Card>
+              </div>
 
-              <Card v-if="targetImmPreview" id="target-imm-preview" class="space-y-3 p-4">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="text-sm font-semibold">{{ t('策略防护预览 · {name}', { name: targetAnalysis.profile.display_name }) }}</div>
-                  <div class="flex items-center gap-2">
-                    <Button size="sm" :variant="targetImmMode === 'audit' ? 'default' : 'outline'" @click="targetImmMode = 'audit'">Audit</Button>
-                    <Button size="sm" :variant="targetImmMode === 'enforce' ? 'destructive' : 'outline'" @click="targetImmMode = 'enforce'">Enforce</Button>
-                    <Button size="sm" :disabled="busy" @click="handleTargetImmunizeApply">{{ t('应用策略防护') }}</Button>
-                  </div>
-                </div>
-                <label
-                  v-if="targetAnalysis.profile.signer_thumbprint"
-                  class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
-                >
-                  <Checkbox v-model="targetBlockCert" />
-                  {{ t('同时把目标有效证书指纹加入不受信任发布者黑名单（影响同发布者软件）') }}
-                </label>
-                <pre
-                  v-if="targetImmPreview.applocker_xml"
-                  class="max-h-40 overflow-auto rounded-md border bg-muted/50 p-3 font-mono text-[11px] selectable"
-                >{{ targetImmPreview.applocker_xml }}</pre>
-                <pre
-                  v-if="targetImmPreview.wdac_xml"
-                  class="max-h-32 overflow-auto rounded-md border bg-muted/50 p-3 font-mono text-[11px] selectable"
-                >{{ targetImmPreview.wdac_xml }}</pre>
-                <Alert v-if="targetImmState" variant="success">
-                  <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0" />
-                  <span class="font-mono text-xs">
-                    {{
-                      t('策略防护已应用 · 模式 {mode} · AppLocker {applocker} · WDAC {wdac}', {
-                        mode: targetImmState.mode,
-                        applocker: targetImmState.applocker_applied,
-                        wdac: targetImmState.wdac_applied,
-                      })
-                    }}
-                  </span>
-                </Alert>
-              </Card>
-            </div>
-
-            <div class="col-span-5 space-y-4">
-              <Card class="space-y-2 p-4">
+              <div class="col-span-5 space-y-2">
                 <div class="flex items-center justify-between">
-                  <div class="text-sm font-semibold">{{ t('疑似本地源头') }}</div>
+                  <div class="text-xs font-semibold">{{ t('疑似本地源头') }}</div>
                   <Badge variant="outline">{{ t('{count} 项', { count: targetAnalysis.source_candidates.length }) }}</Badge>
                 </div>
                 <div v-if="!targetAnalysis.source_candidates.length" class="text-xs text-muted-foreground">
                   {{ t('未发现明显的本地源头或重建机制候选。') }}
                 </div>
-                <div
-                  v-for="(s, idx) in targetAnalysis.source_candidates"
-                  :key="idx"
-                  class="space-y-1 rounded-md border bg-muted/30 p-2.5 text-xs"
-                >
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="font-medium">{{ s.kind }}</span>
-                    <Badge :variant="s.in_standard_plan ? 'warning' : 'outline'">
-                      {{ s.in_standard_plan ? t('纳入标准方案') : t('仅提示') }}
-                    </Badge>
+                <div class="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  <div v-for="(s, idx) in targetAnalysis.source_candidates" :key="idx" class="space-y-0.5 rounded-md border bg-muted/30 p-2 text-xs">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-medium">{{ s.kind }}</span>
+                      <Badge :variant="s.in_standard_plan ? 'warning' : 'outline'">
+                        {{ s.in_standard_plan ? t('纳入标准方案') : t('仅提示') }}
+                      </Badge>
+                    </div>
+                    <div class="break-all font-mono selectable">{{ s.target }}</div>
+                    <div class="text-muted-foreground">{{ localizeSourceReason(s.kind, s.target, s.reason) }}</div>
                   </div>
-                  <div class="break-all font-mono selectable">{{ s.target }}</div>
-                  <div class="text-muted-foreground">{{ localizeSourceReason(s.kind, s.target, s.reason) }}</div>
                 </div>
-                <div v-if="targetAnalysis.source_candidates.length && !removeReport" class="pt-1">
+                <div v-if="targetAnalysis.source_candidates.length && !removeReport">
                   <Button variant="outline" size="sm" class="w-full" :disabled="busy" @click="handleTargetStrengthChange('thorough')">
                     {{ t('按“彻底”方案勾选全部源头与残留') }}
                   </Button>
                 </div>
-              </Card>
-
-              <Card v-if="targetAnalysis.alternatives.length" class="space-y-2 p-4">
-                <div class="text-sm font-semibold">{{ t('其他候选（不会自动清理）') }}</div>
-                <div
-                  v-for="(alt, idx) in targetAnalysis.alternatives"
-                  :key="idx"
-                  class="space-y-1 rounded-md border bg-muted/30 p-2.5 text-xs"
-                >
-                  <div class="font-medium">{{ alt.label }}</div>
-                  <div class="break-all text-muted-foreground">{{ alt.detail }}</div>
-                </div>
-              </Card>
-            </div>
-          </div>
-
-          <!-- Scan statistics -->
-          <div v-if="scanReport" class="grid grid-cols-4 gap-4">
-            <Card class="p-4">
-              <div class="text-xs text-muted-foreground">{{ t('发现总项') }}</div>
-              <div class="mt-1 text-2xl font-semibold tabular-nums">{{ stats.total }}</div>
-            </Card>
-            <Card class="p-4">
-              <div class="text-xs text-muted-foreground">{{ t('可安全删除') }}</div>
-              <div class="mt-1 text-2xl font-semibold text-amber-600 tabular-nums dark:text-amber-400">{{ stats.removable }}</div>
-            </Card>
-            <Card class="p-4">
-              <div class="text-xs text-muted-foreground">{{ t('受保护保留') }}</div>
-              <div class="mt-1 text-2xl font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">{{ stats.protected }}</div>
-            </Card>
-            <Card class="p-4">
-              <div class="text-xs text-muted-foreground">{{ t('建议安全模式') }}</div>
-              <div class="mt-1 text-2xl font-semibold text-rose-600 tabular-nums dark:text-rose-400">{{ stats.safemode }}</div>
-            </Card>
-          </div>
-
-          <!-- Findings + evidence -->
-          <div v-if="scanReport" class="grid grid-cols-12 gap-5">
-            <div class="col-span-8 space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex flex-wrap items-center gap-2">
-                  <Button variant="outline" size="sm" :disabled="!!removeReport" @click="selectAllRemovable">{{ t('全选可删除项') }}</Button>
-                  <Button variant="ghost" size="sm" :disabled="!!removeReport" @click="clearSelection">
-                    {{ t('清空勾选 ({count})', { count: stats.selected }) }}
-                  </Button>
-                  <template v-if="targetModeActive">
-                    <span class="text-xs text-muted-foreground">{{ t('方案强度:') }}</span>
-                    <Button
-                      size="sm"
-                      :variant="targetStrength === 'conservative' ? 'default' : 'outline'"
-                      :disabled="!!removeReport"
-                      @click="handleTargetStrengthChange('conservative')"
-                    >
-                      {{ t('保守') }}
-                    </Button>
-                    <Button
-                      size="sm"
-                      :variant="targetStrength === 'standard' ? 'default' : 'outline'"
-                      :disabled="!!removeReport"
-                      @click="handleTargetStrengthChange('standard')"
-                    >
-                      {{ t('标准（推荐）') }}
-                    </Button>
-                    <Button
-                      size="sm"
-                      :variant="targetStrength === 'thorough' ? 'default' : 'outline'"
-                      :disabled="!!removeReport"
-                      @click="handleTargetStrengthChange('thorough')"
-                    >
-                      {{ t('彻底') }}
-                    </Button>
-                  </template>
-                </div>
-                <div v-if="!removeReport" class="flex items-center gap-3 text-xs text-muted-foreground">
-                  <label class="flex cursor-pointer items-center gap-1.5">
-                    <Checkbox v-model="runUninstallers" />
-                    {{ t('优先调用原卸载器') }}
-                  </label>
-                  <label class="flex cursor-pointer items-center gap-1.5">
-                    <Checkbox v-model="createRestorePoint" />
-                    {{ t('创建系统还原点') }}
-                  </label>
+                <div v-if="targetAnalysis.alternatives.length" class="border-t pt-2">
+                  <div class="text-xs font-semibold">{{ t('其他候选（不会自动清理）') }}</div>
+                  <div v-for="(alt, idx) in targetAnalysis.alternatives" :key="idx" class="mt-1 space-y-0.5 rounded-md border bg-muted/30 p-2 text-xs">
+                    <div class="font-medium">{{ alt.label }}</div>
+                    <div class="break-all text-muted-foreground">{{ alt.detail }}</div>
+                  </div>
                 </div>
               </div>
+            </div>
+          </Card>
+
+          <Card v-if="targetImmPreview && targetAnalysis" id="target-imm-preview" class="space-y-3 p-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-sm font-semibold">{{ t('策略防护预览 · {name}', { name: targetAnalysis.profile.display_name }) }}</div>
+              <div class="flex items-center gap-2">
+                <Button size="sm" :variant="targetImmMode === 'audit' ? 'default' : 'outline'" @click="targetImmMode = 'audit'">Audit</Button>
+                <Button size="sm" :variant="targetImmMode === 'enforce' ? 'destructive' : 'outline'" @click="targetImmMode = 'enforce'">Enforce</Button>
+                <Button size="sm" :disabled="busy" @click="handleTargetImmunizeApply">{{ t('应用策略防护') }}</Button>
+              </div>
+            </div>
+            <label
+              v-if="targetAnalysis.profile.signer_thumbprint"
+              class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
+            >
+              <Checkbox v-model="targetBlockCert" />
+              {{ t('同时把目标有效证书指纹加入不受信任发布者黑名单（影响同发布者软件）') }}
+            </label>
+            <pre
+              v-if="targetImmPreview.applocker_xml"
+              class="max-h-36 overflow-auto rounded-md border bg-muted/50 p-2.5 font-mono text-[11px] selectable"
+            >{{ targetImmPreview.applocker_xml }}</pre>
+            <pre
+              v-if="targetImmPreview.wdac_xml"
+              class="max-h-28 overflow-auto rounded-md border bg-muted/50 p-2.5 font-mono text-[11px] selectable"
+            >{{ targetImmPreview.wdac_xml }}</pre>
+            <Alert v-if="targetImmState" variant="success">
+              <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0" />
+              <span class="font-mono text-xs">
+                {{
+                  t('策略防护已应用 · 模式 {mode} · AppLocker {applocker} · WDAC {wdac}', {
+                    mode: targetImmState.mode,
+                    applocker: targetImmState.applocker_applied,
+                    wdac: targetImmState.wdac_applied,
+                  })
+                }}
+              </span>
+            </Alert>
+          </Card>
+
+          <!-- Compact stats + selection toolbar -->
+          <Card v-if="scanReport" class="space-y-2.5 p-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                <span class="rounded-md border bg-muted/40 px-2 py-1">{{ t('发现总项') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.total }}</strong></span>
+                <span class="rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-amber-700 dark:text-amber-400">{{ t('可安全删除') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.removable }}</strong></span>
+                <span class="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-emerald-700 dark:text-emerald-400">{{ t('受保护保留') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.protected }}</strong></span>
+                <span class="rounded-md border border-rose-500/25 bg-rose-500/10 px-2 py-1 text-rose-700 dark:text-rose-400">{{ t('建议安全模式') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.safemode }}</strong></span>
+              </div>
+              <div v-if="!removeReport" class="flex items-center gap-3 text-xs text-muted-foreground">
+                <label class="flex cursor-pointer items-center gap-1.5">
+                  <Checkbox v-model="runUninstallers" />
+                  {{ t('优先调用原卸载器') }}
+                </label>
+                <label class="flex cursor-pointer items-center gap-1.5">
+                  <Checkbox v-model="createRestorePoint" />
+                  {{ t('创建系统还原点') }}
+                </label>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" :disabled="!!removeReport" @click="selectAllRemovable">{{ t('全选可删除项') }}</Button>
+              <Button variant="ghost" size="sm" :disabled="!!removeReport" @click="clearSelection">
+                {{ t('清空勾选 ({count})', { count: stats.selected }) }}
+              </Button>
+              <template v-if="targetModeActive">
+                <span class="ml-1 text-xs text-muted-foreground">{{ t('方案强度:') }}</span>
+                <Button size="sm" :variant="targetStrength === 'conservative' ? 'default' : 'outline'" :disabled="!!removeReport" @click="handleTargetStrengthChange('conservative')">{{ t('保守') }}</Button>
+                <Button size="sm" :variant="targetStrength === 'standard' ? 'default' : 'outline'" :disabled="!!removeReport" @click="handleTargetStrengthChange('standard')">{{ t('标准（推荐）') }}</Button>
+                <Button size="sm" :variant="targetStrength === 'thorough' ? 'default' : 'outline'" :disabled="!!removeReport" @click="handleTargetStrengthChange('thorough')">{{ t('彻底') }}</Button>
+              </template>
+            </div>
+          </Card>
+
+          <!-- Findings + evidence -->
+          <div v-if="scanReport" class="grid grid-cols-12 gap-4">
+            <div class="col-span-8 space-y-3">
 
               <Card v-for="group in groupedFindings" :key="group.productName" class="overflow-hidden">
                 <button
@@ -1512,7 +1480,7 @@ onBeforeUnmount(() => {
               </Card>
 
               <!-- Dry-run / execution action card -->
-              <Card v-if="!removeReport" class="space-y-3 bg-card p-4">
+              <Card v-if="!removeReport" class="sticky bottom-0 z-10 space-y-3 border-primary/20 bg-card/95 p-4 shadow-lg backdrop-blur">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                   <div class="text-sm text-muted-foreground">
                     {{ t('已勾选') }} <strong class="text-foreground">{{ stats.selected }}</strong>{{ t(' 项（删除前自动生成备份清单）') }}
@@ -1542,7 +1510,7 @@ onBeforeUnmount(() => {
                     <span class="font-medium">{{ t('Dry-Run 预览（未修改系统）') }}</span>
                     <Badge variant="outline">{{ t('{count} 项', { count: dryRunReport.outcomes.length }) }}</Badge>
                   </div>
-                  <div class="max-h-64 space-y-1 overflow-y-auto">
+                  <div class="max-h-36 space-y-1 overflow-y-auto">
                     <div
                       v-for="o in dryRunReport.outcomes"
                       :key="o.finding_id"

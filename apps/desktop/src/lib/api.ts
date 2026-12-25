@@ -74,7 +74,7 @@ export async function listRulePacks(): Promise<RulePackSummary[]> {
     {
       id: 'qihoo-360',
       name: 'Qihoo 360 Full Suite',
-      version: '0.2.0',
+      version: '0.3.0',
       description: '覆盖 360 安全卫士、浏览器、压缩、驱动大师、画报/多绘屏保、服务、驱动、计划任务与 WMI 订阅。',
       products_count: 7,
       services_count: 11,
