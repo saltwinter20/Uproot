@@ -186,13 +186,118 @@ pub fn guide_welcome() {
     out!("  {DIM}清理前会先展示 Dry-Run 预览并要求确认；浏览器个人资料默认受保护，全程可 Ctrl+C 取消。{DIM:#}");
 }
 
+pub fn console_welcome() {
+    out!();
+    out!("{BRAND}◆{BRAND:#} {TITLE}debundle 控制台{TITLE:#}  {DIM}· 输入序号即可操作，无需记参数 · 0 退出{DIM:#}");
+}
+
+pub fn console_header(
+    hostname: &str,
+    is_admin: bool,
+    is_safemode: bool,
+    rule_packs: &str,
+) {
+    out!(
+        "  {DIM}主机{DIM:#} {}   {DIM}权限{DIM:#} {}   {DIM}安全模式{DIM:#} {}   {DIM}规则包{DIM:#} {}",
+        hostname,
+        if is_admin {
+            paint(GREEN, "管理员")
+        } else {
+            paint(YELLOW, "普通用户")
+        },
+        if is_safemode {
+            paint(YELLOW, "是")
+        } else {
+            "否".to_string()
+        },
+        rule_packs
+    );
+}
+
+pub fn console_status(
+    scan: Option<&ScanReport>,
+    plan: Option<&CleanupPlan>,
+    remove: Option<&RemoveReport>,
+) {
+    let scan_text = match scan {
+        Some(report) => {
+            let total = report.findings.len();
+            let removable = report.findings.iter().filter(|f| f.removable).count();
+            format!("{total} 项（可清理 {removable} / 受保护 {}）", total - removable)
+        }
+        None => paint(DIM, "未执行"),
+    };
+    let plan_text = match plan {
+        Some(plan) => format!("{} 项", plan.items.len()),
+        None => paint(DIM, "未生成"),
+    };
+    let remove_text = match remove {
+        Some(report) => {
+            let ok = report
+                .outcomes
+                .iter()
+                .filter(|o| o.status == ActionStatus::Succeeded)
+                .count();
+            let deferred = report
+                .outcomes
+                .iter()
+                .filter(|o| o.status == ActionStatus::DeferredToSafeMode)
+                .count();
+            let failed = report
+                .outcomes
+                .iter()
+                .filter(|o| o.status == ActionStatus::Failed)
+                .count();
+            format!("成功 {ok} / 安全模式 {deferred} / 失败 {failed}")
+        }
+        None => paint(DIM, "未执行"),
+    };
+    out!(
+        "  {DIM}状态{DIM:#} 扫描 {scan_text}  {DIM}·{DIM:#}  计划 {plan_text}  {DIM}·{DIM:#}  执行 {remove_text}"
+    );
+}
+
+pub fn submenu(title: &str, items: &[(&str, &str)]) {
+    out!();
+    out!("  {BRAND}─ {title} ─{BRAND:#}");
+    for (key, label) in items {
+        out!("    {BRAND}{key:>2}{BRAND:#}  {label}");
+    }
+}
+
+pub fn console_menu(verbose: bool) {
+    let items: [(&str, &str); 10] = [
+        ("1", "只读扫描（不会修改系统）"),
+        ("2", "选择清理项并生成计划"),
+        ("3", "预览清理（Dry-Run，不修改系统）"),
+        ("4", "正式清理（自动备份 + 创建还原点）"),
+        ("5", "重启复检（对比上次清理结果）"),
+        ("6", "安全模式编排（处理锁定项）"),
+        ("7", "可逆免疫（AppLocker / WDAC / 证书）"),
+        ("8", "复活溯源（日志检索 / 实时监听）"),
+        ("9", "查看已加载的规则包"),
+        ("10", "从备份恢复"),
+    ];
+    submenu("操作菜单", &items);
+    out!(
+        "    {BRAND} v{BRAND:#}  完整证据链显示（当前: {}）",
+        if verbose {
+            paint(GREEN, "开")
+        } else {
+            paint(DIM, "关")
+        }
+    );
+    out!("    {BRAND} 0{BRAND:#}  退出控制台");
+}
+
 pub fn step(index: u8, total: u8, title: &str) {
     out!();
     out!("{BRAND}── 步骤 {index}/{total} · {TITLE}{title}{TITLE:#} ──{BRAND:#}");
 }
 
 /// Print a styled prompt and read one line from stdin.
-pub fn ask(text: &str) -> anyhow::Result<String> {
+/// Returns `Ok(None)` when stdin reaches EOF.
+pub fn ask_optional(text: &str) -> anyhow::Result<Option<String>> {
     use std::io::Write as _;
     {
         let mut stream = anstream::stdout();
@@ -206,11 +311,15 @@ pub fn ask(text: &str) -> anyhow::Result<String> {
         anstream::println!();
     }
     if n == 0 {
-        anyhow::bail!(
-            "输入结束（EOF），无法继续交互流程；可改用 scan / plan / remove 等子命令。"
-        );
+        return Ok(None);
     }
-    Ok(line.trim().to_string())
+    Ok(Some(line.trim().to_string()))
+}
+
+pub fn ask(text: &str) -> anyhow::Result<String> {
+    ask_optional(text)?.ok_or_else(|| {
+        anyhow::anyhow!("输入结束（EOF），无法继续交互流程；可改用 scan / plan / remove 等子命令。")
+    })
 }
 
 pub fn hint_command(cmd: &str) {
@@ -682,7 +791,7 @@ pub fn remove_report(
 // Verify report
 // ---------------------------------------------------------------------------
 
-pub fn verify_report(report: &VerifyReport, out_path: &Path) {
+pub fn verify_report(report: &VerifyReport, out_path: &Path, show_next_steps: bool) {
     header("重启复检对比", None);
     if report.summary_clean {
         out!("  {GREEN_BOLD}✔ 未发现残留或复活项，受保护数据已按预期保留。{GREEN_BOLD:#}");
@@ -743,6 +852,9 @@ pub fn verify_report(report: &VerifyReport, out_path: &Path) {
     out!();
     saved(out_path);
 
+    if !show_next_steps {
+        return;
+    }
     let bin = bin_name();
     if !report.summary_clean {
         out!();
