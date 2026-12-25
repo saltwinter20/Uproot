@@ -1,0 +1,52 @@
+<script setup lang="ts">
+import { AlertTriangle, RefreshCw } from 'lucide-vue-next'
+import Button from '@/components/ui/Button.vue'
+import Card from '@/components/ui/Card.vue'
+import { t } from '@/lib/i18n'
+import type { ConfirmDialogState } from '@/types/view'
+
+defineProps<{
+  dialog: ConfirmDialogState | null
+  busy: boolean
+}>()
+
+const emit = defineEmits<{
+  cancel: []
+  confirm: []
+}>()
+</script>
+
+<template>
+  <Transition name="modal-fade">
+    <div v-if="dialog" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <Card class="modal-panel w-full max-w-lg space-y-4 p-6">
+        <div class="flex items-start gap-3">
+          <div
+            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+            :class="dialog.danger ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'"
+          >
+            <AlertTriangle class="h-5 w-5" />
+          </div>
+          <div class="min-w-0 space-y-2">
+            <div class="text-base font-semibold">{{ dialog.title }}</div>
+            <p class="text-sm text-muted-foreground">{{ dialog.message }}</p>
+            <ul v-if="dialog.bullets?.length" class="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+              <li v-for="(b, i) in dialog.bullets" :key="i" class="break-all">{{ b }}</li>
+            </ul>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <Button variant="outline" :disabled="busy" @click="emit('cancel')">{{ t('取消') }}</Button>
+          <Button
+            :variant="dialog.danger ? 'destructive' : 'default'"
+            :disabled="busy"
+            @click="emit('confirm')"
+          >
+            <RefreshCw v-if="busy" class="h-3.5 w-3.5 animate-spin" />
+            {{ dialog.confirmLabel }}
+          </Button>
+        </div>
+      </Card>
+    </div>
+  </Transition>
+</template>
