@@ -471,7 +471,7 @@ pub fn apply_immunization(
         let xml = generate_applocker_xml(pack, opts.mode.clone());
         let p = opts
             .output_dir
-            .join(format!("applocker-{}.xml", &pack.meta.id));
+            .join(format!("applocker-{}.xml", pack.meta.id));
         fs::write(&p, xml)?;
         Some(p.display().to_string())
     } else {
@@ -480,7 +480,7 @@ pub fn apply_immunization(
 
     let wdac_xml_path = if opts.enable_wdac {
         let xml = generate_wdac_xml(pack, opts.mode.clone());
-        let p = opts.output_dir.join(format!("wdac-{}.xml", &pack.meta.id));
+        let p = opts.output_dir.join(format!("wdac-{}.xml", pack.meta.id));
         fs::write(&p, xml)?;
         Some(p.display().to_string())
     } else {

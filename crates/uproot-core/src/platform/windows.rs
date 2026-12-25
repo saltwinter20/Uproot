@@ -72,7 +72,11 @@ fn run_ps_opts(script: &str, envs: &[(&str, &str)], stream_stderr: bool) -> Resu
         cmd.env(k, v);
     }
     let output_res = cmd.output().context("无法启动 powershell.exe");
-    let _ = fs::remove_file(&tmp_path);
+    if let Err(err) = fs::remove_file(&tmp_path) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("警告: 清理临时脚本失败 ({}): {}", tmp_path.display(), err);
+        }
+    }
     let output = output_res?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -123,10 +127,11 @@ fn clear_readonly_recursive(path: &Path) {
     if file_type.is_symlink() {
         return;
     }
-    let mut perms = meta.permissions();
-    if perms.readonly() {
-        perms.set_readonly(false);
-        let _ = fs::set_permissions(path, perms);
+    if meta.permissions().readonly() {
+        let target_arg = path.to_string_lossy();
+        if let Err(err) = run_cmd("attrib.exe", &["-R", &target_arg]) {
+            eprintln!("警告: 清除只读属性失败 ({}): {}", target_arg, err);
+        }
     }
     if file_type.is_dir() {
         if let Ok(entries) = fs::read_dir(path) {
@@ -665,7 +670,7 @@ Set-Content -LiteralPath $env:UPROOT_OUT -Value $xml -Encoding UTF8
             | ArtifactKind::InstalledApp
             | ArtifactKind::ComOrShellExtension
             | ArtifactKind::RegistryLeftover => {
-                let _ = run_cmd("reg.exe", &["import", bf])?;
+                run_cmd("reg.exe", &["import", bf])?;
             }
             ArtifactKind::ScheduledTask => {
                 let script = r#"
@@ -679,7 +684,7 @@ Register-ScheduledTask -TaskPath $tp -TaskName $tn -Xml $xml -Force | Out-Null
                 run_ps(script, &[("UPROOT_TARGET", target), ("UPROOT_BAK", bf)])?;
             }
             ArtifactKind::Shortcut | ArtifactKind::StartupFile => {
-                let _ = fs::copy(bf, target)?;
+                fs::copy(bf, target)?;
             }
             _ => {}
         }
@@ -752,8 +757,12 @@ Remove-ItemProperty -Path $key -Name $val -ErrorAction Stop
                 }
             }
             ArtifactKind::Service | ArtifactKind::Driver => {
-                let _ = run_cmd("sc.exe", &["stop", target]);
-                let _ = run_cmd("sc.exe", &["config", target, "start=", "disabled"]);
+                if let Err(err) = run_cmd("sc.exe", &["stop", target]) {
+                    eprintln!("警告: 停止服务/驱动失败 ({}): {}", target, err);
+                }
+                if let Err(err) = run_cmd("sc.exe", &["config", target, "start=", "disabled"]) {
+                    eprintln!("警告: 禁用服务/驱动失败 ({}): {}", target, err);
+                }
                 match run_cmd("sc.exe", &["delete", target]) {
                     Ok(out) => {
                         let txt = format!(
@@ -807,10 +816,12 @@ if ($t -match '^(\d+):(.+)$') {
             ArtifactKind::InstalledApp => {
                 if run_uninstallers {
                     if let Some(ucmd) = uninstall_cmd {
-                        let _ = run_ps(
+                        if let Err(err) = run_ps(
                             "Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', $env:UPROOT_UNINST) -Wait -NoNewWindow",
                             &[("UPROOT_UNINST", ucmd)],
-                        );
+                        ) {
+                            eprintln!("警告: 调用官方卸载程序返回异常 ({}): {}", target, err);
+                        }
                         return Ok("已调用官方卸载程序".to_string());
                     }
                 }
@@ -904,12 +915,16 @@ if ($t -match '^(\d+):(.+)$') {
         let out = match run_cmd("bcdedit.exe", &["/set", "{current}", "safeboot", "minimal"]) {
             Ok(out) => out,
             Err(e) => {
-                let _ = self.clear_safemode_run_once();
+                if let Err(clear_err) = self.clear_safemode_run_once() {
+                    eprintln!("警告: 回滚 RunOnce 失败: {}", clear_err);
+                }
                 return Err(e).context("执行 bcdedit 失败");
             }
         };
         if !out.status.success() {
-            let _ = self.clear_safemode_run_once();
+            if let Err(clear_err) = self.clear_safemode_run_once() {
+                eprintln!("警告: 回滚 RunOnce 失败: {}", clear_err);
+            }
             anyhow::bail!(
                 "设置 safeboot 失败: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
@@ -920,7 +935,9 @@ if ($t -match '^(\d+):(.+)$') {
 
     fn disable_safemode(&self) -> Result<()> {
         let out = run_cmd("bcdedit.exe", &["/deletevalue", "{current}", "safeboot"]);
-        let _ = self.clear_safemode_run_once();
+        if let Err(clear_err) = self.clear_safemode_run_once() {
+            eprintln!("警告: 清理 RunOnce 失败: {}", clear_err);
+        }
         match out {
             Ok(out) if out.status.success() => Ok(()),
             Ok(out) => {

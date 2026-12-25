@@ -243,26 +243,30 @@ fn locate_cli_sidecar() -> Option<PathBuf> {
 #[cfg(windows)]
 fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
-    let mut i = 0;
-    while i < input.len() {
-        let b0 = input[i] as u32;
-        let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
-        let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk.first().copied().unwrap_or(0));
+        let b1 = u32::from(chunk.get(1).copied().unwrap_or(0));
+        let b2 = u32::from(chunk.get(2).copied().unwrap_or(0));
         let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        out.push(if i + 1 < input.len() {
-            TABLE[((triple >> 6) & 0x3F) as usize] as char
+        let encode_sextet = |shift: u32| -> char {
+            let idx = usize::try_from((triple >> shift) & 0x3F).ok();
+            idx.and_then(|i| TABLE.get(i).copied())
+                .map(char::from)
+                .unwrap_or('A')
+        };
+        out.push(encode_sextet(18));
+        out.push(encode_sextet(12));
+        out.push(if chunk.len() > 1 {
+            encode_sextet(6)
         } else {
             '='
         });
-        out.push(if i + 2 < input.len() {
-            TABLE[(triple & 0x3F) as usize] as char
+        out.push(if chunk.len() > 2 {
+            encode_sextet(0)
         } else {
             '='
         });
-        i += 3;
     }
     out
 }
@@ -354,8 +358,17 @@ if ($p.ExitCode -ne 0) { throw "EXIT:$($p.ExitCode)" }
         .trim_start_matches('\u{feff}')
         .trim()
         .to_string();
-    let _ = std::fs::remove_file(&job_path);
-    let _ = std::fs::remove_file(&log_path);
+    for tmp_file in [&job_path, &log_path] {
+        if let Err(err) = std::fs::remove_file(tmp_file) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "警告: 清理临时提权文件失败 ({}): {}",
+                    tmp_file.display(),
+                    err
+                );
+            }
+        }
+    }
 
     let output = output?;
     if !output.status.success() {
