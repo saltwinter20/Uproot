@@ -1,0 +1,30 @@
+# Build artifacts
+/target/
+**/target/
+/apps/desktop/dist/
+/apps/desktop/src-tauri/binaries/
+/apps/desktop/src-tauri/gen/
+
+# Dependencies / package managers
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+
+# Local runtime output (scan/plan/remove/verify reports, backups, immunization)
+/debundle-backups/
+/debundle-immunize/
+/debundle-scan*.json
+/debundle-plan*.json
+/debundle-remove*.json
+/debundle-verify*.json
+/safemode-stage*.json
+/safemode-plan-*.json
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
