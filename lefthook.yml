@@ -1,0 +1,11 @@
+pre-commit:
+  parallel: false
+  commands:
+    frontend-typecheck:
+      run: pnpm --dir apps/desktop typecheck
+    frontend-lint:
+      run: pnpm --dir apps/desktop lint
+    frontend-accident-tests:
+      run: pnpm --dir apps/desktop test
+    rust-accident-tests:
+      run: cargo test --workspace
