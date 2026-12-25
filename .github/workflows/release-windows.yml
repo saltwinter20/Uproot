@@ -65,9 +65,24 @@ jobs:
           name: uproot-windows-x64
           path: release-assets/*
 
+      - name: Render release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $version = $tag.TrimStart('v')
+          $repo = $env:REPO_SLUG
+          $notes = Get-Content -LiteralPath .github/RELEASE_NOTES.md -Raw -Encoding UTF8
+          $notes = $notes.Replace('{{TAG}}', $tag).Replace('{{VERSION}}', $version).Replace('{{REPO}}', $repo)
+          Set-Content -LiteralPath release-body.md -Value $notes -Encoding UTF8
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          name: Uproot ${{ github.ref_name }}
+          body_path: release-body.md
           files: release-assets/*
