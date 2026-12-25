@@ -189,7 +189,12 @@ fn load_last_session() -> Result<LastSession, String> {
     });
     let remove: Option<RemoveReport> =
         read_session::<RemoveReport>("remove.json").filter(|r| !r.dry_run);
-    let verify: Option<VerifyReport> = read_session::<VerifyReport>("verify.json");
+    let verify: Option<VerifyReport> = read_session::<VerifyReport>("verify.json").filter(|v| {
+        remove
+            .as_ref()
+            .map(|r| r.report_id == v.previous_remove_report_id)
+            .unwrap_or(false)
+    });
     Ok(LastSession {
         target,
         scan,
