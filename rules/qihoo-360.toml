@@ -1,0 +1,241 @@
+# Qihoo 360 Full-Series Extensible Rule Pack
+# ---------------------------------------------------------------------------
+# SAFETY NOTE:
+# 1. Never blindly match bare substring "360" on arbitrary filenames/services
+#    (to avoid false positives like Fusion360, Xbox360, Photos_360, etc.).
+# 2. High-confidence detection relies on Authenticode publisher CN/Org,
+#    verified product names, known directory prefixes, exact service/driver
+#    names, task paths, and shortcut targets.
+# 3. `blocked_thumbprints` is intentionally EMPTY by default.
+#    Never hardcode unverified certificate thumbprints. Use:
+#      debundle immunize extract-cert <path-to-signed-exe-or-sys>
+#    on your target Windows VM to inspect & add real thumbprints you verify.
+
+[meta]
+id = "qihoo-360"
+name = "Qihoo 360 Full Suite (360 全家桶)"
+version = "0.1.0"
+description = "Rules covering 360 Safe, 360 Browser/Chrome/ChromeX, 360 Zip, Driver Master, Huabao/Duohui screensaver, Wallpaper, Software Manager, and known persistence/driver layers."
+homepage = "https://github.com/example/debundle"
+
+# Verified publisher substrings checked against Authenticode Signer Subject.
+[publishers]
+patterns = [
+    "Beijing Qihu Technology",
+    "Qihu 360 Software",
+    "360 Security Technology",
+    "Beijing Qiku",
+    "奇虎",
+    "三六零",
+    "Qihu",
+    "Qihoo",
+]
+# Explicitly excluded publisher patterns (prevent false positives).
+exclude_patterns = [
+    "Autodesk",
+    "Microsoft Corporation",
+    "Xbox",
+    "Insta360",
+    "Arashi Vision",
+]
+# Exact verified SHA-1/SHA-256 Authenticode certificate thumbprints for Untrusted
+# Publishers immunization. Intentionally empty until extracted from real samples.
+blocked_thumbprints = []
+
+# Known software products in the ecosystem.
+[[products]]
+id = "360-safe"
+display_name = "360 安全卫士 (360 Total/Safe)"
+keywords = ["360安全卫士", "360Safe", "360 Total Security", "360卫士"]
+install_dirs = ["360\\360Safe", "360\\360sd", "360\\360Tray"]
+processes = ["360Tray.exe", "360Safe.exe", "zhudongfangyu.exe", "360rp.exe", "360sd.exe", "LiveUpdate360.exe", "360leakfixer.exe"]
+uninstall_keys = ["360安全卫士", "360Safe", "360杀毒", "360 Total Security"]
+is_browser = false
+
+[[products]]
+id = "360-se"
+display_name = "360 安全浏览器 (360SE)"
+keywords = ["360安全浏览器", "360se", "360se6", "360浏览器"]
+install_dirs = ["360\\360se6", "360se6"]
+processes = ["360se.exe", "sesvc.exe", "360seUpdate.exe", "sesvr.exe"]
+uninstall_keys = ["360安全浏览器", "360se6", "360SE"]
+is_browser = true
+# User profile subdirectories/files strictly protected from silent deletion.
+protected_data_patterns = [
+    "\\User Data\\",
+    "\\Bookmarks",
+    "\\History",
+    "\\Login Data",
+    "\\Cookies",
+    "\\Preferences",
+    "\\Favorites",
+]
+
+[[products]]
+id = "360-chrome"
+display_name = "360 极速浏览器 / 极速浏览器X (360Chrome)"
+keywords = ["360极速浏览器", "360Chrome", "360ChromeX"]
+install_dirs = ["360\\360Chrome", "360\\360ChromeX", "360Chrome", "360ChromeX"]
+processes = ["360chrome.exe", "360ChromeX.exe", "360ChromeUpdate.exe"]
+uninstall_keys = ["360极速浏览器", "360Chrome", "360ChromeX"]
+is_browser = true
+protected_data_patterns = [
+    "\\User Data\\",
+    "\\Bookmarks",
+    "\\History",
+    "\\Login Data",
+    "\\Cookies",
+    "\\Preferences",
+]
+
+[[products]]
+id = "360-zip"
+display_name = "360 压缩 (360Zip)"
+keywords = ["360压缩", "360Zip", "360zip"]
+install_dirs = ["360\\360Zip", "360Zip"]
+processes = ["360zip.exe", "360zipUpdate.exe"]
+uninstall_keys = ["360压缩", "360Zip"]
+is_browser = false
+
+[[products]]
+id = "360-drv"
+display_name = "360 驱动大师 (360DrvMgr)"
+keywords = ["360驱动大师", "360DrvMgr", "DrvMgr"]
+install_dirs = ["360\\360DrvMgr", "360DrvMgr"]
+processes = ["360DrvMgr.exe", "360DrvMgrTray.exe", "DrvUpdate.exe"]
+uninstall_keys = ["360驱动大师", "360DrvMgr"]
+is_browser = false
+
+[[products]]
+id = "360-huabao"
+display_name = "360 画报 / 多绘屏保 / 壁纸"
+keywords = ["360画报", "多绘屏保", "duohui", "360壁纸", "huabao", "360Pic", "360Wallpaper"]
+install_dirs = ["360\\360HuaBao", "360\\360Wallpaper", "duohui", "HuaBao"]
+processes = ["360HuaBao.exe", "HuaBaoTray.exe", "duohui.exe", "DuoHuiScreensaver.exe", "360Wallpaper.exe", "WallpaperService.exe"]
+uninstall_keys = ["360画报", "多绘屏保", "360壁纸"]
+is_browser = false
+
+[[products]]
+id = "360-softmgr"
+display_name = "360 软件管家 / 桌面助手 / 清理Pro / 看图"
+keywords = ["360软件管家", "360SoftMgr", "360DesktopLite", "360桌面助手", "360CleanPro", "360看图"]
+install_dirs = ["360\\360SoftMgr", "360\\360DesktopLite", "360\\360CleanPro", "360\\360Album"]
+processes = ["SoftManager.exe", "SoftMgrLite.exe", "360DesktopLite.exe", "360CleanPro.exe", "360AlbumViewer.exe"]
+uninstall_keys = ["360软件管家", "360桌面助手", "360清理Pro", "360看图"]
+is_browser = false
+
+# Exact/prefix patterns for persistence mechanisms.
+[persistence]
+services = [
+    "ZhuDongFangYu",
+    "360rp",
+    "360SafeService",
+    "360SoftMgrService",
+    "360seUpdateService",
+    "sesvc",
+    "360HuabaoService",
+    "QHSafeMain",
+    "QHActiveDefense",
+    "QHWLCombo",
+    "360qpesv",
+]
+drivers = [
+    "360SelfProtection",
+    "360fsflt",
+    "360netmon",
+    "360qvm",
+    "360Box",
+    "360Box64",
+    "360AvFlt",
+    "360AntiHacker",
+    "360AntiSteal",
+    "360Camera",
+    "HookPort",
+    "BAPIDRV",
+    "EfiMon",
+    "qutmdserv",
+    "qutmipc",
+    "DsArk",
+    "360elam",
+]
+task_patterns = [
+    "360se",
+    "360chrome",
+    "360safe",
+    "360zip",
+    "360drv",
+    "360huabao",
+    "360wallpaper",
+    "360softmgr",
+    "duohui",
+    "qihoo",
+    "qihu",
+    "liveupdate360",
+]
+run_value_patterns = [
+    "360tray",
+    "360safe",
+    "360se",
+    "360chrome",
+    "360sd",
+    "360zip",
+    "360huabao",
+    "360drvmgr",
+    "duohui",
+    "sesvc",
+    "softmanager",
+]
+wmi_patterns = [
+    "360safe",
+    "360se",
+    "360chrome",
+    "360huabao",
+    "qihoo",
+    "qihu",
+    "duohui",
+]
+com_extension_patterns = [
+    "360safe",
+    "360se",
+    "360chrome",
+    "360zip",
+    "qihoo",
+    "qihu",
+]
+directory_prefixes = [
+    "\\360\\",
+    "\\360se6",
+    "\\360chrome",
+    "\\360safe",
+    "\\360zip",
+    "\\360drvmgr",
+    "\\360huabao",
+    "\\duohui",
+]
+# False-positive path/name exclusions checked before weak heuristic matches.
+global_excludes = [
+    "autodesk\\fusion 360",
+    "fusion360",
+    "xbox360",
+    "xbox 360",
+    "insta360",
+    "xinput",
+    "\\windows\\system32\\drivers\\xusb",
+    "\\windows\\winsxs\\",
+]
+# URL redirect/ad patterns commonly dropped inside .url / .lnk shortcut targets or args.
+shortcut_ad_patterns = [
+    "360.cn",
+    "360safe.com",
+    "se.360.cn",
+    "chrome.360.cn",
+    "so.com",
+    "hao.360",
+    "duohui",
+    "soft.360.cn",
+]
+# Known cache/temp installer filename regexes (case-insensitive).
+cache_installer_regexes = [
+    "^(360se|360chrome|360safe|360sd|360zip|360drv|360huabao|duohui|qihoo).*\\.(exe|msi)$",
+    ".*360(setup|inst|install|downloader).*\\.(exe|msi)$",
+]

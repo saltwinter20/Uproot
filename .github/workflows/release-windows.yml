@@ -1,0 +1,52 @@
+name: Build Windows Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build headless debundle-cli.exe (Safe Mode & UAC worker)
+        run: |
+          cargo build --release -p debundle-cli --target x86_64-pc-windows-msvc
+          New-Item -ItemType Directory -Force -Path apps/desktop/src-tauri/binaries | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/debundle-cli.exe `
+            apps/desktop/src-tauri/binaries/debundle-cli-x86_64-pc-windows-msvc.exe -Force
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Install frontend dependencies & build desktop installer
+        working-directory: apps/desktop
+        run: |
+          pnpm install --frozen-lockfile || pnpm install
+          pnpm build
+          pnpm tauri build --target x86_64-pc-windows-msvc
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: debundle-windows-x64
+          path: |
+            target/x86_64-pc-windows-msvc/release/debundle-cli.exe
+            apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe

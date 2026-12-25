@@ -1,0 +1,119 @@
+use crate::executor::{execute_plan, ExecuteOptions};
+use crate::model::{CleanupPlan, RemoveReport, SafeModeStage};
+use crate::platform::SystemAdapter;
+use anyhow::Result;
+use chrono::Utc;
+use std::fs;
+use std::path::Path;
+use uuid::Uuid;
+
+/// Prepares a Safe Mode cleanup stage from deferred/locked items in a RemoveReport.
+/// Builds a fresh hash-sealed CleanupPlan so Safe Mode execution still passes
+/// every integrity check.
+pub fn build_safemode_plan(prev_remove: &RemoveReport) -> Result<CleanupPlan> {
+    if prev_remove.deferred_items.is_empty() {
+        anyhow::bail!("上次清理报告中没有被锁定/需要安全模式处理的项目");
+    }
+    let mut ordered = prev_remove.deferred_items.clone();
+    ordered.sort_by_key(|f| (f.kind.removal_phase(), f.id.clone()));
+    let selected_ids: Vec<String> = ordered.iter().map(|f| f.id.clone()).collect();
+    let base_hash = format!("safemode-from-{}", prev_remove.report_id);
+    let plan_hash = CleanupPlan::compute_hash(&base_hash, &selected_ids, &ordered);
+
+    Ok(CleanupPlan {
+        plan_id: Uuid::new_v4().to_string(),
+        created_at: Utc::now(),
+        scan_report_id: prev_remove.report_id.clone(),
+        scan_report_hash: base_hash,
+        selected_ids,
+        items: ordered,
+        run_uninstallers: false, // In Safe Mode, avoid MSI/NSIS services that don't start cleanly
+        create_restore_point: false,
+        plan_hash,
+    })
+}
+
+/// Stages a Safe Mode cleanup job and (only when `arm_boot` is true) configures
+/// Windows for a ONE-SHOT Safe Mode boot (`safeboot minimal`) with guaranteed revert.
+pub fn prepare_safemode_stage(
+    adapter: &dyn SystemAdapter,
+    prev_remove: &RemoveReport,
+    stage_dir: &Path,
+    exe_path: &str,
+    arm_boot: bool,
+) -> Result<SafeModeStage> {
+    fs::create_dir_all(stage_dir)?;
+    let plan = build_safemode_plan(prev_remove)?;
+    let stage_id = Uuid::new_v4().to_string();
+    let staged_plan_path = stage_dir.join(format!("safemode-plan-{}.json", &stage_id[..8]));
+    fs::write(&staged_plan_path, serde_json::to_vec_pretty(&plan)?)?;
+
+    let previous_boot_state = adapter.query_boot_state()?;
+    let stage_json_path = stage_dir.join("safemode-stage.json");
+
+    let mut stage = SafeModeStage {
+        stage_id,
+        created_at: Utc::now(),
+        staged_plan_path: staged_plan_path.display().to_string(),
+        pending_items: plan.items.clone(),
+        boot_entry_modified: false,
+        completed: false,
+        previous_boot_state,
+    };
+
+    if arm_boot {
+        if !adapter.is_admin() {
+            anyhow::bail!("修改安全模式启动项需要管理员权限");
+        }
+        let resume_cmd = format!(
+            "\"{}\" safemode run --stage \"{}\" --confirm",
+            exe_path,
+            stage_json_path.display()
+        );
+        adapter.enable_one_shot_safemode(&resume_cmd)?;
+        stage.boot_entry_modified = true;
+    }
+
+    fs::write(&stage_json_path, serde_json::to_vec_pretty(&stage)?)?;
+    Ok(stage)
+}
+
+/// Executes a previously staged Safe Mode plan and ALWAYS reverts `safeboot`
+/// back to normal boot afterwards so the PC is never trapped in Safe Mode.
+pub fn run_safemode_stage(
+    adapter: &dyn SystemAdapter,
+    stage_path: &Path,
+    backup_root: &Path,
+    dry_run: bool,
+) -> Result<RemoveReport> {
+    let raw = fs::read_to_string(stage_path)?;
+    let mut stage: SafeModeStage = serde_json::from_str(&raw)?;
+    let plan_raw = fs::read_to_string(&stage.staged_plan_path)?;
+    let plan: CleanupPlan = serde_json::from_str(&plan_raw)?;
+
+    let exec_result = execute_plan(
+        adapter,
+        &plan,
+        &ExecuteOptions {
+            dry_run,
+            backup_root: backup_root.to_path_buf(),
+        },
+    );
+
+    // ALWAYS attempt to restore normal boot mode even if cleanup had partial failures.
+    if !dry_run && stage.boot_entry_modified {
+        let _ = adapter.disable_safemode();
+        stage.boot_entry_modified = false;
+    }
+
+    if !dry_run {
+        stage.completed = exec_result.is_ok();
+        fs::write(stage_path, serde_json::to_vec_pretty(&stage)?)?;
+    }
+
+    exec_result
+}
+
+pub fn cancel_safemode(adapter: &dyn SystemAdapter) -> Result<()> {
+    adapter.disable_safemode()
+}

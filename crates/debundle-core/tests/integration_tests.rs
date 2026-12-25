@@ -1,0 +1,384 @@
+use debundle_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
+use debundle_core::immunize::{
+    apply_immunization, generate_applocker_xml, generate_wdac_xml,
+    normalize_and_validate_thumbprint, rollback_immunization, ApplyImmunizeOptions,
+};
+use debundle_core::model::{
+    ActionStatus, ArtifactKind, Confidence, ImmunizationMode, ProtectionReason, VerifyStatus,
+};
+use debundle_core::planner::{build_plan, PlanOptions};
+use debundle_core::platform::mock::MockSystemAdapter;
+use debundle_core::platform::SystemAdapter;
+use debundle_core::rules::RulePack;
+use debundle_core::safemode::{prepare_safemode_stage, run_safemode_stage};
+use debundle_core::scanner::scan_system;
+use debundle_core::verifier::verify_after_removal;
+use debundle_core::watch::inspect_recent_forensics;
+use std::path::Path;
+use tempfile::TempDir;
+
+#[test]
+fn test_scan_detects_all_360_layers_and_excludes_false_positives() {
+    let adapter = MockSystemAdapter::demo_qihoo_environment();
+    let pack = RulePack::default_qihoo_360().unwrap();
+    let report = scan_system(&adapter, &[pack]).unwrap();
+
+    assert!(report.verify_hash());
+
+    // Must detect all key layers
+    let kinds: Vec<ArtifactKind> = report.findings.iter().map(|f| f.kind).collect();
+    assert!(kinds.contains(&ArtifactKind::InstalledApp));
+    assert!(kinds.contains(&ArtifactKind::Process));
+    assert!(kinds.contains(&ArtifactKind::Service));
+    assert!(kinds.contains(&ArtifactKind::Driver));
+    assert!(kinds.contains(&ArtifactKind::ScheduledTask));
+    assert!(kinds.contains(&ArtifactKind::RunKey));
+    assert!(kinds.contains(&ArtifactKind::StartupFile));
+    assert!(kinds.contains(&ArtifactKind::WmiSubscription));
+    assert!(kinds.contains(&ArtifactKind::ComOrShellExtension));
+    assert!(kinds.contains(&ArtifactKind::Shortcut));
+    assert!(kinds.contains(&ArtifactKind::ProgramDirectory));
+    assert!(kinds.contains(&ArtifactKind::CacheInstaller));
+    assert!(kinds.contains(&ArtifactKind::RegistryLeftover));
+    assert!(kinds.contains(&ArtifactKind::UserProfileData));
+
+    // Must NOT flag Autodesk Fusion 360, Insta360 Studio, or Xbox 360 xusb22.sys!
+    for f in &report.findings {
+        let low = format!("{} {}", f.display_name, f.target).to_lowercase();
+        assert!(!low.contains("fusion 360"), "False positive on Fusion 360: {}", f.target);
+        assert!(!low.contains("insta360"), "False positive on Insta360: {}", f.target);
+        assert!(!low.contains("xusb22"), "False positive on Xbox 360 driver: {}", f.target);
+    }
+
+    // Browser user data MUST be protected & non-removable
+    let ud = report
+        .findings
+        .iter()
+        .find(|f| f.kind == ArtifactKind::UserProfileData)
+        .expect("UserProfileData guard finding missing");
+    assert!(!ud.removable);
+    assert_eq!(ud.protection_reason, Some(ProtectionReason::BrowserUserData));
+}
+
+#[test]
+fn test_planner_rejects_protected_and_tampered_reports() {
+    let adapter = MockSystemAdapter::demo_qihoo_environment();
+    let pack = RulePack::default_qihoo_360().unwrap();
+    let mut report = scan_system(&adapter, &[pack]).unwrap();
+
+    let ud_id = report
+        .findings
+        .iter()
+        .find(|f| f.kind == ArtifactKind::UserProfileData)
+        .unwrap()
+        .id
+        .clone();
+
+    let err = build_plan(
+        &report,
+        &PlanOptions {
+            ids: vec![ud_id],
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("受保护"));
+
+    // Tampering with report must fail hash verification
+    report.findings[0].display_name.push_str(" TAMPERED");
+    let tamper_err = build_plan(
+        &report,
+        &PlanOptions {
+            select_all_removable: true,
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(tamper_err.to_string().contains("校验哈希"));
+}
+
+
+#[test]
+fn test_planner_blocks_parent_dir_containing_protected_browser_data() {
+    let adapter = MockSystemAdapter::empty();
+    adapter.snapshot.borrow_mut().directories.push(
+        debundle_core::platform::DirectoryRecord {
+            path: "C:\\Users\\Alice\\AppData\\Roaming\\360se6".to_string(),
+            size_bytes: Some(500_000),
+            has_uninstaller: false,
+            sample_signer: Some("CN=Qihu 360 Software Co., Ltd.".to_string()),
+        },
+    );
+    adapter.snapshot.borrow_mut().directories.push(
+        debundle_core::platform::DirectoryRecord {
+            path: "C:\\Users\\Alice\\AppData\\Roaming\\360se6\\User Data\\Default".to_string(),
+            size_bytes: Some(50_000),
+            has_uninstaller: false,
+            sample_signer: None,
+        },
+    );
+    let pack = RulePack::default_qihoo_360().unwrap();
+    let report = scan_system(&adapter, &[pack]).unwrap();
+    let err = build_plan(
+        &report,
+        &PlanOptions {
+            select_all_removable: true,
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("安全拦截"));
+}
+
+#[test]
+fn test_full_lifecycle_execute_safemode_verify_and_restore() {
+    let tmp = TempDir::new().unwrap();
+    let adapter = MockSystemAdapter::demo_qihoo_environment();
+    let pack = RulePack::default_qihoo_360().unwrap();
+
+    // 1. Scan & Plan
+    let scan = scan_system(&adapter, &[pack.clone()]).unwrap();
+    let plan = build_plan(
+        &scan,
+        &PlanOptions {
+            select_all_removable: true,
+            min_confidence: Confidence::Medium,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Ensure phase ordering: ScheduledTask / WMI / RunKey run BEFORE Process / Driver / ProgramDirectory
+    let phases: Vec<u8> = plan.items.iter().map(|i| i.kind.removal_phase()).collect();
+    assert!(phases.windows(2).all(|w| w[0] <= w[1]), "Plan not sorted by removal phase!");
+
+    // 2. Dry-run changes nothing
+    let dry_rep = execute_plan(
+        &adapter,
+        &plan,
+        &ExecuteOptions {
+            dry_run: true,
+            backup_root: tmp.path().join("backups"),
+        },
+    )
+    .unwrap();
+    assert!(dry_rep.dry_run);
+    assert!(adapter.executed_actions.borrow().is_empty());
+
+    // 3. Real execute: normal items succeed, locked self-protection driver & dir defer to Safe Mode
+    let rem_rep = execute_plan(
+        &adapter,
+        &plan,
+        &ExecuteOptions {
+            dry_run: false,
+            backup_root: tmp.path().join("backups"),
+        },
+    )
+    .unwrap();
+    assert!(!rem_rep.deferred_items.is_empty());
+    assert!(rem_rep.safemode_recommended);
+    assert!(rem_rep.backup_manifest_path.is_some());
+    assert!(!adapter.restore_points_created.borrow().is_empty());
+
+    // 4. Stage Safe Mode & verify one-shot boot config
+    let stage_dir = tmp.path().join("safemode");
+    let stage = prepare_safemode_stage(
+        &adapter,
+        &rem_rep,
+        &stage_dir,
+        "C:\\tools\\debundle.exe",
+        true,
+    )
+    .unwrap();
+    assert!(stage.boot_entry_modified);
+    assert_eq!(adapter.query_boot_state().unwrap(), "safeboot:minimal");
+
+    // 5. Simulate booting into Safe Mode & running stage
+    *adapter.is_safemode_flag.borrow_mut() = true;
+    let sm_rep = run_safemode_stage(
+        &adapter,
+        &stage_dir.join("safemode-stage.json"),
+        &tmp.path().join("backups"),
+        false,
+    )
+    .unwrap();
+    assert!(sm_rep.deferred_items.is_empty());
+    assert!(
+        sm_rep.outcomes.iter().all(|o| o.status == ActionStatus::Succeeded),
+        "All deferred items should succeed in Safe Mode"
+    );
+    // Boot entry MUST have been reverted to normal!
+    assert_eq!(adapter.query_boot_state().unwrap(), "normal");
+
+    // 6. Reboot & Verify clean
+    *adapter.is_safemode_flag.borrow_mut() = false;
+    let fresh_scan = scan_system(&adapter, &[pack]).unwrap();
+    let verify = verify_after_removal(&rem_rep, &fresh_scan);
+    assert!(verify.summary_clean, "System should be clean after Safe Mode run");
+    assert!(verify
+        .entries
+        .iter()
+        .any(|e| e.status == VerifyStatus::ProtectedKept && e.kind == ArtifactKind::UserProfileData));
+
+    // 7. Restore from backup manifest works
+    let manifest_path = rem_rep.backup_manifest_path.unwrap();
+    let restored = restore_from_manifest(&adapter, Path::new(&manifest_path)).unwrap();
+    assert!(restored > 0);
+}
+
+#[test]
+fn test_verify_detects_newly_appeared_resurrection() {
+    let adapter = MockSystemAdapter::demo_qihoo_environment();
+    let pack = RulePack::default_qihoo_360().unwrap();
+    let scan = scan_system(&adapter, &[pack.clone()]).unwrap();
+    let plan = build_plan(
+        &scan,
+        &PlanOptions {
+            select_all_removable: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let tmp = TempDir::new().unwrap();
+    let rem = execute_plan(
+        &adapter,
+        &plan,
+        &ExecuteOptions {
+            dry_run: false,
+            backup_root: tmp.path().to_path_buf(),
+        },
+    )
+    .unwrap();
+
+    // Simulate a third-party bundler recreating a 360 shortcut after reboot
+    adapter.snapshot.borrow_mut().shortcuts.push(
+        debundle_core::platform::ShortcutRecord {
+            path: "C:\\Users\\Alice\\Desktop\\360浏览器极速体验.lnk".to_string(),
+            target_path: Some("https://se.360.cn/?promo=bundler".to_string()),
+            arguments: None,
+            icon_location: None,
+            signer: None,
+            created_at: Some("2026-12-23T08:00:00Z".to_string()),
+            is_public_desktop: false,
+        },
+    );
+
+    let fresh = scan_system(&adapter, &[pack]).unwrap();
+    let verify = verify_after_removal(&rem, &fresh);
+    assert!(!verify.summary_clean);
+    assert!(verify
+        .entries
+        .iter()
+        .any(|e| e.status == VerifyStatus::NewlyAppeared));
+}
+
+#[test]
+fn test_immunization_xml_cert_validation_and_rollback() {
+    let tmp = TempDir::new().unwrap();
+    let adapter = MockSystemAdapter::empty();
+    let pack = RulePack::default_qihoo_360().unwrap();
+
+    // Reject invalid thumbprint
+    assert!(normalize_and_validate_thumbprint("not-a-cert").is_err());
+    let valid_tp = normalize_and_validate_thumbprint("ab cd:ef 0123456789abcdef0123456789abcdef01").unwrap();
+    assert_eq!(valid_tp.len(), 40);
+
+    // Default qihoo-360.toml ships with EMPTY blocked_thumbprints (no fabricated certs)
+    assert!(pack.publishers.blocked_thumbprints.is_empty());
+
+    // AppLocker XML includes default allow rules AND publisher deny rules in AuditOnly mode
+    let al_xml = generate_applocker_xml(&pack, ImmunizationMode::Audit);
+    assert!(al_xml.contains("EnforcementMode=\"AuditOnly\""));
+    assert!(al_xml.contains("Action=\"Allow\""));
+    assert!(al_xml.contains("Beijing Qihu Technology"));
+
+    // WDAC XML uses Supplemental Policy + Audit Mode
+    let wdac_xml = generate_wdac_xml(&pack, ImmunizationMode::Audit);
+    assert!(wdac_xml.contains("PolicyType=\"Supplemental Policy\""));
+    assert!(wdac_xml.contains("Enabled:Audit Mode"));
+
+    // Apply & rollback
+    let state = apply_immunization(
+        &adapter,
+        &pack,
+        &ApplyImmunizeOptions {
+            mode: ImmunizationMode::Enforce,
+            block_certs: vec![valid_tp.clone()],
+            enable_applocker: true,
+            enable_wdac: true,
+            output_dir: tmp.path().to_path_buf(),
+            dry_run: false,
+        },
+    )
+    .unwrap();
+    assert!(state.active);
+    assert!(adapter.blocked_certs.borrow().contains(&valid_tp));
+    assert!(*adapter.applocker_active.borrow());
+    assert!(*adapter.wdac_active.borrow());
+
+    let rolled = rollback_immunization(&adapter, &tmp.path().join("immunization-state.json")).unwrap();
+    assert!(!rolled.active);
+    assert!(adapter.blocked_certs.borrow().is_empty());
+    assert!(!*adapter.applocker_active.borrow());
+    assert!(!*adapter.wdac_active.borrow());
+}
+
+#[test]
+fn test_forensics_classifies_suspicious_bundler() {
+    let adapter = MockSystemAdapter::demo_qihoo_environment();
+    let pack = RulePack::default_qihoo_360().unwrap();
+    let events = inspect_recent_forensics(&adapter, &[pack], 60).unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].suspicious_match);
+    assert_eq!(events[0].actor_name.as_deref(), Some("SomeDownloader.exe"));
+}
+
+#[test]
+fn test_custom_extensible_rule_pack() {
+    let custom_toml = r#"
+[meta]
+id = "custom-vendor"
+name = "Custom Bundleware Pack"
+version = "0.1.0"
+description = "Test extensibility"
+
+[publishers]
+patterns = ["Acme Bundle Co."]
+
+[[products]]
+id = "acme-browser"
+display_name = "Acme Browser"
+keywords = ["AcmeBrowser"]
+install_dirs = ["Acme\\Browser"]
+processes = ["acmebrowser.exe"]
+uninstall_keys = ["Acme Browser"]
+
+[persistence]
+services = ["AcmeSvc"]
+drivers = []
+task_patterns = ["acme"]
+run_value_patterns = ["acmebrowser"]
+wmi_patterns = []
+com_extension_patterns = []
+directory_prefixes = ["\\acme\\"]
+global_excludes = []
+shortcut_ad_patterns = ["acme-promo.example"]
+cache_installer_regexes = ["^acme.*setup\\.exe$"]
+"#;
+    let pack = RulePack::from_toml_str(custom_toml).unwrap();
+    let adapter = MockSystemAdapter::empty();
+    adapter.snapshot.borrow_mut().shortcuts.push(
+        debundle_core::platform::ShortcutRecord {
+            path: "C:\\Users\\Alice\\Desktop\\Acme.url".to_string(),
+            target_path: Some("https://acme-promo.example/?id=1".to_string()),
+            arguments: None,
+            icon_location: None,
+            signer: None,
+            created_at: None,
+            is_public_desktop: false,
+        },
+    );
+    let report = scan_system(&adapter, &[pack]).unwrap();
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].rule_pack_id, "custom-vendor");
+}

@@ -1,0 +1,393 @@
+import { invoke } from '@tauri-apps/api/core'
+import type {
+  CertInfo,
+  CleanupPlan,
+  ForensicEvent,
+  ImmunizationPreview,
+  ImmunizationState,
+  RemoveReport,
+  RulePackSummary,
+  ScanReport,
+  SystemStatus,
+  VerifyReport,
+} from '@/types/debundle'
+
+const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+
+export async function getSystemStatus(): Promise<SystemStatus> {
+  if (isTauri()) {
+    return invoke<SystemStatus>('get_system_status')
+  }
+  return {
+    hostname: 'DEMO-WIN11-VM',
+    is_admin: false,
+    is_safemode: false,
+    boot_state: 'normal',
+    os: 'Windows 11 (浏览器预览模式)',
+    runtime_mode: 'browser-demo',
+  }
+}
+
+export async function listRulePacks(): Promise<RulePackSummary[]> {
+  if (isTauri()) {
+    return invoke<RulePackSummary[]>('list_rule_packs')
+  }
+  return [
+    {
+      id: 'qihoo-360',
+      name: 'Qihoo 360 Full Suite (360 全家桶)',
+      version: '0.2.0',
+      description: '覆盖 360 安全卫士、浏览器、压缩、驱动大师、画报/多绘屏保、服务、驱动、计划任务与 WMI 订阅。',
+      products_count: 7,
+      services_count: 11,
+      drivers_count: 17,
+      blocked_thumbprints_count: 0,
+      publishers: ['Beijing Qihu Technology', 'Qihu 360 Software', '360 Security Technology', '奇虎', '三六零'],
+    },
+  ]
+}
+
+export async function runScan(): Promise<ScanReport> {
+  if (isTauri()) {
+    return invoke<ScanReport>('run_scan')
+  }
+  return {
+    report_id: 'demo-scan-0001',
+    schema_version: '1.0',
+    created_at: new Date().toISOString(),
+    hostname: 'DEMO-WIN11-VM',
+    is_admin: false,
+    is_safemode: false,
+    rule_packs: ['qihoo-360'],
+    warnings: [
+      {
+        layer: 'runtime',
+        message: '当前为浏览器预览模式，展示的是模拟扫描数据；打包进 Tauri Windows 客户端后将读取真实系统。',
+      },
+    ],
+    report_hash: 'demo-hash',
+    findings: [
+      {
+        id: 'qihoo-360-0001',
+        rule_pack_id: 'qihoo-360',
+        product_id: '360-se',
+        product_name: '360 安全浏览器 (360SE)',
+        kind: 'scheduled_task',
+        target: '\\360seUpdateTask',
+        display_name: '\\360seUpdateTask',
+        uninstall_cmd: null,
+        signer: 'Qihu 360',
+        confidence: 'high',
+        score: 80,
+        evidence: [
+          { source: 'task_action_match', detail: '任务动作匹配: 360seUpdate.exe /silent', weight: 50 },
+          { source: 'product_name_match', detail: '关联产品: 360 安全浏览器', weight: 30 },
+        ],
+        removable: true,
+        protection_reason: null,
+        requires_admin: true,
+        likely_needs_safemode: false,
+        parent_folder: null,
+        extra: {},
+        fingerprint: 'fp-1',
+      },
+      {
+        id: 'qihoo-360-0002',
+        rule_pack_id: 'qihoo-360',
+        product_id: '360-safe',
+        product_name: '360 安全卫士 (360 Total/Safe)',
+        kind: 'driver',
+        target: '360SelfProtection',
+        display_name: '360 Self Protection Driver (360SelfProtection)',
+        uninstall_cmd: null,
+        signer: 'CN=Beijing Qihu Technology Co., Ltd.',
+        confidence: 'high',
+        score: 100,
+        evidence: [
+          { source: 'exact_service_or_driver_name', detail: '匹配已知驱动名: 360SelfProtection', weight: 55 },
+          { source: 'authenticode_publisher', detail: '驱动签名匹配: Beijing Qihu Technology', weight: 60 },
+        ],
+        removable: true,
+        protection_reason: null,
+        requires_admin: true,
+        likely_needs_safemode: true,
+        parent_folder: null,
+        extra: {},
+        fingerprint: 'fp-2',
+      },
+      {
+        id: 'qihoo-360-0003',
+        rule_pack_id: 'qihoo-360',
+        product_id: '360-se',
+        product_name: '360 安全浏览器 (360SE)',
+        kind: 'shortcut',
+        target: 'C:\\Users\\Alice\\Desktop\\360安全浏览器.lnk',
+        display_name: '360安全浏览器.lnk',
+        uninstall_cmd: null,
+        signer: 'CN=Qihu 360 Software Co., Ltd.',
+        confidence: 'high',
+        score: 100,
+        evidence: [
+          { source: 'authenticode_publisher', detail: '目标签名匹配: Qihu 360 Software', weight: 60 },
+          { source: 'shortcut_target_match', detail: '快捷方式指向 360se.exe', weight: 40 },
+        ],
+        removable: true,
+        protection_reason: null,
+        requires_admin: false,
+        likely_needs_safemode: false,
+        parent_folder: null,
+        extra: {},
+        fingerprint: 'fp-3',
+      },
+      {
+        id: 'qihoo-360-0004',
+        rule_pack_id: 'qihoo-360',
+        product_id: '360-se',
+        product_name: '360 安全浏览器 (360SE)',
+        kind: 'user_profile_data',
+        target: 'C:\\Users\\Alice\\AppData\\Roaming\\360se6\\User Data\\Default',
+        display_name: '360 安全浏览器 - 个人资料(书签/历史等)',
+        uninstall_cmd: null,
+        signer: null,
+        confidence: 'high',
+        score: 100,
+        evidence: [{ source: 'user_profile_guard', detail: '命中浏览器个人资料保护规则，默认保留', weight: 100 }],
+        removable: false,
+        protection_reason: 'browser_user_data',
+        requires_admin: false,
+        likely_needs_safemode: false,
+        parent_folder: null,
+        extra: {},
+        fingerprint: 'fp-4',
+      },
+    ],
+  }
+}
+
+export async function buildCleanupPlan(
+  report: ScanReport,
+  selectedIds: string[],
+  runUninstallers: boolean,
+  createRestorePoint: boolean,
+): Promise<CleanupPlan> {
+  if (isTauri()) {
+    return invoke<CleanupPlan>('build_cleanup_plan', {
+      report,
+      selectedIds,
+      runUninstallers,
+      createRestorePoint,
+    })
+  }
+  const items = report.findings.filter((f) => selectedIds.includes(f.id) && f.removable)
+  return {
+    plan_id: 'demo-plan-0001',
+    created_at: new Date().toISOString(),
+    scan_report_id: report.report_id,
+    scan_report_hash: report.report_hash,
+    selected_ids: items.map((i) => i.id),
+    items,
+    run_uninstallers: runUninstallers,
+    create_restore_point: createRestorePoint,
+    plan_hash: 'demo-plan-hash',
+  }
+}
+
+export async function executeCleanupPlan(
+  plan: CleanupPlan,
+  dryRun: boolean,
+): Promise<RemoveReport> {
+  if (isTauri()) {
+    return invoke<RemoveReport>('execute_cleanup_plan', { plan, dryRun })
+  }
+  const deferred = dryRun ? [] : plan.items.filter((i) => i.likely_needs_safemode)
+  return {
+    report_id: 'demo-rem-0001',
+    created_at: new Date().toISOString(),
+    plan_id: plan.plan_id,
+    dry_run: dryRun,
+    is_safemode: false,
+    backup_manifest_path: dryRun ? null : 'C:\\ProgramData\\debundle\\backups\\manifest.json',
+    outcomes: plan.items.map((item) => ({
+      finding_id: item.id,
+      kind: item.kind,
+      target: item.target,
+      status: dryRun
+        ? 'skipped'
+        : item.likely_needs_safemode
+          ? 'deferred_to_safe_mode'
+          : 'succeeded',
+      message: dryRun
+        ? '[DRY-RUN] 仅预览，不会修改系统'
+        : item.likely_needs_safemode
+          ? '被自保护驱动拦截，已加入安全模式待办队列'
+          : '已模拟清理并完成备份',
+      backup_ref: dryRun ? null : 'manifest.json',
+      timestamp: new Date().toISOString(),
+    })),
+    deferred_items: deferred,
+    reboot_recommended: !dryRun,
+    safemode_recommended: deferred.length > 0,
+  }
+}
+
+export async function runVerify(previous: RemoveReport): Promise<VerifyReport> {
+  if (isTauri()) {
+    return invoke<VerifyReport>('run_verify', { previous })
+  }
+  return {
+    created_at: new Date().toISOString(),
+    previous_remove_report_id: previous.report_id,
+    fresh_scan_report_id: 'demo-fresh-scan',
+    summary_clean: previous.deferred_items.length === 0,
+    warnings: [],
+    entries: previous.outcomes.map((o) => ({
+      kind: o.kind,
+      target: o.target,
+      product_name: o.kind,
+      status: o.status === 'deferred_to_safe_mode' ? 'still_present' : 'removed',
+      detail: o.status === 'deferred_to_safe_mode' ? '需进入安全模式清理' : '复检已清除',
+    })),
+  }
+}
+
+export async function prepareSafeMode(
+  previous: RemoveReport,
+  armBoot: boolean,
+): Promise<{ staged_plan_path: string; pending_count: number; boot_entry_modified: boolean }> {
+  if (isTauri()) {
+    return invoke('prepare_safemode', { previous, armBoot })
+  }
+  return {
+    staged_plan_path: 'C:\\ProgramData\\debundle\\safemode\\safemode-stage.json',
+    pending_count: previous.deferred_items.length,
+    boot_entry_modified: armBoot,
+  }
+}
+
+export async function cancelSafeMode(): Promise<void> {
+  if (isTauri()) {
+    return invoke('cancel_safemode')
+  }
+}
+
+export async function previewImmunization(
+  rulePackId: string,
+  mode: 'audit' | 'enforce',
+  applocker: boolean,
+  wdac: boolean,
+  thumbprints: string[],
+): Promise<ImmunizationPreview> {
+  if (isTauri()) {
+    return invoke<ImmunizationPreview>('preview_immunization', {
+      rulePackId,
+      mode,
+      applocker,
+      wdac,
+      thumbprints,
+    })
+  }
+  return {
+    mode,
+    applocker_xml: applocker
+      ? `<AppLockerPolicy Version="1">\n  <RuleCollection Type="Exe" EnforcementMode="${mode === 'audit' ? 'AuditOnly' : 'Enabled'}">\n    <!-- 默认 Allow 规则 + 发布者拦截规则 -->\n  </RuleCollection>\n</AppLockerPolicy>`
+      : null,
+    wdac_xml: wdac
+      ? `<SiPolicy PolicyType="Supplemental Policy">\n  <!-- ${mode === 'audit' ? 'Audit Mode' : 'Enforce Mode'} -->\n</SiPolicy>`
+      : null,
+    thumbprints,
+    applied: false,
+    state_path: null,
+  }
+}
+
+export async function restoreBackup(manifestPath: string): Promise<number> {
+  if (isTauri()) {
+    return invoke<number>('restore_backup', { manifestPath })
+  }
+  return 1
+}
+
+export async function extractCertInfo(filePath: string): Promise<CertInfo> {
+  if (isTauri()) {
+    return invoke<CertInfo>('extract_cert_info', { filePath })
+  }
+  return {
+    path: filePath,
+    status: 'MockValid',
+    subject: 'CN=Beijing Qihu Technology Co., Ltd. (预览示例)',
+    issuer: 'CN=DigiCert Trusted G4 Code Signing RSA4096',
+    thumbprint: '0123456789ABCDEF0123456789ABCDEF01234567',
+    not_before: '2025-01-01T00:00:00Z',
+    not_after: '2027-12-31T23:59:59Z',
+  }
+}
+
+export async function applyImmunization(
+  rulePackId: string,
+  mode: 'audit' | 'enforce',
+  applocker: boolean,
+  wdac: boolean,
+  thumbprints: string[],
+): Promise<ImmunizationState> {
+  if (isTauri()) {
+    return invoke<ImmunizationState>('apply_immunization_cmd', {
+      rulePackId,
+      mode,
+      applocker,
+      wdac,
+      thumbprints,
+    })
+  }
+  return {
+    state_id: 'demo-imm-state',
+    created_at: new Date().toISOString(),
+    mode,
+    blocked_thumbprints: thumbprints,
+    applocker_xml_path: applocker ? 'C:\\ProgramData\\debundle\\immunize\\applocker-qihoo-360.xml' : null,
+    applocker_applied: applocker,
+    wdac_xml_path: wdac ? 'C:\\ProgramData\\debundle\\immunize\\wdac-qihoo-360.xml' : null,
+    wdac_applied: wdac,
+    rule_pack_id: rulePackId,
+    active: true,
+  }
+}
+
+export async function rollbackImmunization(statePath: string): Promise<ImmunizationState> {
+  if (isTauri()) {
+    return invoke<ImmunizationState>('rollback_immunization_cmd', { statePath })
+  }
+  return {
+    state_id: 'demo-imm-state',
+    created_at: new Date().toISOString(),
+    mode: 'audit',
+    blocked_thumbprints: [],
+    applocker_xml_path: null,
+    applocker_applied: false,
+    wdac_xml_path: null,
+    wdac_applied: false,
+    rule_pack_id: 'qihoo-360',
+    active: false,
+  }
+}
+
+export async function collectForensicEvents(sinceMinutes: number): Promise<ForensicEvent[]> {
+  if (isTauri()) {
+    return invoke<ForensicEvent[]>('collect_forensic_events', { sinceMinutes })
+  }
+  return [
+    {
+      timestamp: new Date().toISOString(),
+      event_type: 'shortcut_created',
+      path_or_name: 'C:\\Users\\Alice\\Desktop\\360安全浏览器.lnk',
+      detail: 'Target=C:\\Users\\Alice\\AppData\\Roaming\\360se6\\Application\\360se.exe',
+      actor_pid: 7732,
+      actor_name: 'SomeDownloader.exe',
+      actor_path: 'C:\\Users\\Alice\\Downloads\\SomeDownloader.exe',
+      actor_cmdline: 'SomeDownloader.exe --silent-bundle 360se',
+      actor_signer: 'CN=ThirdParty Downloader Co.',
+      parent_pid: 3340,
+      parent_name: 'explorer.exe',
+      suspicious_match: true,
+    },
+  ]
+}
