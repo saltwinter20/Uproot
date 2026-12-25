@@ -2,7 +2,8 @@ use crate::{render, selection, util};
 use anyhow::Result;
 use debundle_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
 use debundle_core::immunize::{
-    apply_immunization, extract_cert, rollback_immunization, ApplyImmunizeOptions,
+    apply_immunization, apply_target_immunization, extract_cert, rollback_immunization,
+    ApplyImmunizeOptions,
 };
 use debundle_core::model::{
     ActionStatus, CleanupPlan, Finding, ImmunizationMode, RemoveReport, ScanReport,
@@ -13,11 +14,16 @@ use debundle_core::report::{read_json, write_json};
 use debundle_core::rules::RulePack;
 use debundle_core::safemode::{cancel_safemode, prepare_safemode_stage};
 use debundle_core::scanner::scan_system;
+use debundle_core::target::{
+    analyze_target, classify_target_events, default_selection_for_strength, scan_target,
+    PlanStrength, TargetAnalysis, TargetSeed,
+};
 use debundle_core::verifier::verify_after_removal;
 use debundle_core::watch::{inspect_recent_forensics, monitor_live};
 use std::path::{Path, PathBuf};
 
 const SCAN_PATH: &str = "debundle-scan.json";
+const TARGET_PATH: &str = "debundle-target.json";
 const PLAN_PATH: &str = "debundle-plan.json";
 const REMOVE_PATH: &str = "debundle-remove.json";
 const REMOVE_DRYRUN_PATH: &str = "debundle-remove-dryrun.json";
@@ -27,6 +33,7 @@ const IMMUNIZE_DIR: &str = "./debundle-immunize";
 const STAGE_DIR: &str = "./debundle-safemode";
 
 struct ConsoleState {
+    target: Option<TargetAnalysis>,
     scan: Option<ScanReport>,
     plan: Option<CleanupPlan>,
     remove: Option<RemoveReport>,
@@ -38,7 +45,28 @@ impl ConsoleState {
     fn load(verbose: bool) -> Self {
         let mut loaded_notes = Vec::new();
 
-        let scan = if Path::new(SCAN_PATH).exists() {
+        let target = if Path::new(TARGET_PATH).exists() {
+            match read_json::<TargetAnalysis>(Path::new(TARGET_PATH)) {
+                Ok(analysis) => {
+                    loaded_notes.push(format!(
+                        "已加载目标分析: {TARGET_PATH}（{}，关联 {} 项）",
+                        analysis.profile.display_name,
+                        analysis.report.findings.len()
+                    ));
+                    Some(analysis)
+                }
+                Err(err) => {
+                    loaded_notes.push(format!("忽略无法解析的目标分析 {TARGET_PATH}: {err}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let scan = if let Some(analysis) = &target {
+            Some(analysis.report.clone())
+        } else if Path::new(SCAN_PATH).exists() {
             match read_json::<ScanReport>(Path::new(SCAN_PATH)) {
                 Ok(report) => {
                     loaded_notes.push(format!(
@@ -65,12 +93,14 @@ impl ConsoleState {
                         .map(|s| s.report_id == plan.scan_report_id)
                         .unwrap_or(true);
                     if hash_ok && scan_ok {
-                        loaded_notes
-                            .push(format!("已加载清理计划: {PLAN_PATH}（{} 项）", plan.items.len()));
+                        loaded_notes.push(format!(
+                            "已加载清理计划: {PLAN_PATH}（{} 项）",
+                            plan.items.len()
+                        ));
                         Some(plan)
                     } else {
                         loaded_notes.push(
-                            "忽略 debundle-plan.json（哈希校验失败或与当前扫描报告不匹配）"
+                            "忽略 debundle-plan.json（哈希校验失败或与当前扫描/目标报告不匹配）"
                                 .to_string(),
                         );
                         None
@@ -104,6 +134,7 @@ impl ConsoleState {
         };
 
         Self {
+            target,
             scan,
             plan,
             remove,
@@ -137,6 +168,7 @@ pub fn run(adapter: &dyn SystemAdapter, packs: &[RulePack], verbose: bool) -> Re
             state.scan.as_ref(),
             state.plan.as_ref(),
             state.remove.as_ref(),
+            state.target.as_ref(),
         );
         render::console_menu(state.verbose);
 
@@ -162,21 +194,23 @@ pub fn run(adapter: &dyn SystemAdapter, packs: &[RulePack], verbose: bool) -> Re
                 });
                 continue;
             }
-            "1" => action_scan(adapter, packs, &mut state),
-            "2" => action_plan(&mut state),
-            "3" => action_dry_run(adapter, &mut state),
-            "4" => action_cleanup(adapter, &mut state),
-            "5" => action_verify(adapter, packs, &mut state),
-            "6" => action_safemode(adapter, &mut state),
-            "7" => action_immunize(adapter, packs, &mut state),
-            "8" => action_watch(adapter, packs, &mut state),
-            "9" => {
-                render::rules(packs);
-                Ok(())
-            }
-            "10" => action_restore(adapter, &mut state),
+            "1" => action_target_input(adapter, &mut state),
+            "2" => action_target_desktop(adapter, &mut state),
+            "3" => action_target_installed(adapter, &mut state),
+            "4" => action_target_process(adapter, &mut state),
+            "5" => action_scan(adapter, packs, &mut state),
+            "6" => action_plan(&mut state),
+            "7" => action_dry_run(adapter, &mut state),
+            "8" => action_cleanup(adapter, &mut state),
+            "9" => action_verify(adapter, packs, &mut state),
+            "10" => action_watch_monitor(adapter, packs, &mut state),
+            "11" => action_sources(adapter, &mut state),
+            "12" => action_immunize(adapter, packs, &mut state),
+            "13" => action_safemode(adapter, &mut state),
+            "14" => action_rules_status(adapter, packs, &mut state),
+            "15" => action_restore(adapter, &mut state),
             _ => {
-                render::warn("无效选择，请输入 0-10 或 v。");
+                render::warn("无效选择，请输入 0-15 或 v。");
                 continue;
             }
         };
@@ -187,6 +221,306 @@ pub fn run(adapter: &dyn SystemAdapter, packs: &[RulePack], verbose: bool) -> Re
         }
     }
 }
+
+fn base_name(path: &str) -> &str {
+    path.trim_end_matches(|c| c == '\\' || c == '/')
+        .rsplit(|c| c == '\\' || c == '/')
+        .next()
+        .unwrap_or(path)
+}
+
+// ---------------------------------------------------------------------------
+// Generic target analysis actions
+// ---------------------------------------------------------------------------
+
+fn action_target_input(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
+    render::info("可将桌面快捷方式拖入终端窗口（Windows Terminal 会自动粘贴路径），或直接复制路径粘贴。");
+    render::info("支持 .lnk / .url / .exe / 文件夹路径；留空返回主菜单。");
+    let Some(input) = render::ask_optional("目标路径")? else {
+        return Ok(());
+    };
+    let path = input.trim().trim_matches('"').trim().to_string();
+    if path.is_empty() {
+        render::info("已返回主菜单。");
+        return Ok(());
+    }
+    let low = path.to_lowercase();
+    let seed = if low.ends_with(".lnk") || low.ends_with(".url") {
+        TargetSeed::Shortcut { path }
+    } else {
+        TargetSeed::Path { path }
+    };
+    start_target_analysis(adapter, seed, state)
+}
+
+fn action_target_desktop(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
+    render::progress("正在枚举桌面快捷方式...");
+    let (snapshot, _warnings) = adapter.collect_snapshot()?;
+    let shortcuts: Vec<_> = snapshot
+        .shortcuts
+        .iter()
+        .filter(|s| {
+            let p = s.path.to_lowercase();
+            p.contains("\\desktop\\") && (p.ends_with(".lnk") || p.ends_with(".url"))
+        })
+        .collect();
+    if shortcuts.is_empty() {
+        render::info("未在用户桌面或公共桌面发现 .lnk / .url 快捷方式。");
+        return Ok(());
+    }
+    render::info("请选择要分析的桌面快捷方式（输入序号，0 返回主菜单）:");
+    for (i, sc) in shortcuts.iter().enumerate() {
+        render::choice_item(
+            i + 1,
+            base_name(&sc.path),
+            sc.target_path.as_deref().unwrap_or("无目标路径"),
+        );
+    }
+    let Some(choice) = render::ask_optional("快捷方式序号")? else {
+        return Ok(());
+    };
+    let Ok(index) = choice.trim().parse::<usize>() else {
+        if !choice.trim().is_empty() {
+            render::warn("无效序号，已返回主菜单。");
+        }
+        return Ok(());
+    };
+    if index == 0 {
+        return Ok(());
+    }
+    if index > shortcuts.len() {
+        render::warn("序号超出范围，已返回主菜单。");
+        return Ok(());
+    }
+    let path = shortcuts[index - 1].path.clone();
+    start_target_analysis(adapter, TargetSeed::Shortcut { path }, state)
+}
+
+fn action_target_installed(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
+    render::progress("正在枚举已安装程序...");
+    let (snapshot, _warnings) = adapter.collect_snapshot()?;
+    let Some(filter) =
+        render::ask_optional("输入名称或发布者关键词过滤（留空显示前 40 项）")?
+    else {
+        return Ok(());
+    };
+    let filter_low = filter.trim().to_lowercase();
+    let apps: Vec<_> = snapshot
+        .installed_apps
+        .iter()
+        .filter(|a| {
+            filter_low.is_empty()
+                || a.display_name.to_lowercase().contains(&filter_low)
+                || a.publisher
+                    .as_deref()
+                    .map(|p| p.to_lowercase().contains(&filter_low))
+                    .unwrap_or(false)
+        })
+        .take(40)
+        .collect();
+    if apps.is_empty() {
+        render::info("未找到匹配的已安装程序。");
+        return Ok(());
+    }
+    render::info("请选择要分析的已安装程序（输入序号，0 返回主菜单）:");
+    for (i, app) in apps.iter().enumerate() {
+        render::choice_item(
+            i + 1,
+            &app.display_name,
+            &format!(
+                "{} · {}",
+                app.publisher.as_deref().unwrap_or("未知发布者"),
+                app.install_location.as_deref().unwrap_or("位置未知")
+            ),
+        );
+    }
+    let Some(choice) = render::ask_optional("程序序号")? else {
+        return Ok(());
+    };
+    let Ok(index) = choice.trim().parse::<usize>() else {
+        if !choice.trim().is_empty() {
+            render::warn("无效序号，已返回主菜单。");
+        }
+        return Ok(());
+    };
+    if index == 0 {
+        return Ok(());
+    }
+    if index > apps.len() {
+        render::warn("序号超出范围，已返回主菜单。");
+        return Ok(());
+    }
+    let app = apps[index - 1];
+    start_target_analysis(
+        adapter,
+        TargetSeed::InstalledApp {
+            registry_key: app.registry_key.clone(),
+            display_name: app.display_name.clone(),
+            install_location: app.install_location.clone(),
+        },
+        state,
+    )
+}
+
+fn action_target_process(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
+    render::progress("正在枚举运行中进程...");
+    let (snapshot, _warnings) = adapter.collect_snapshot()?;
+    let Some(filter) = render::ask_optional("输入进程名关键词过滤（留空显示前 40 项）")? else {
+        return Ok(());
+    };
+    let filter_low = filter.trim().to_lowercase();
+    let procs: Vec<_> = snapshot
+        .processes
+        .iter()
+        .filter(|p| filter_low.is_empty() || p.name.to_lowercase().contains(&filter_low))
+        .take(40)
+        .collect();
+    if procs.is_empty() {
+        render::info("未找到匹配的进程。");
+        return Ok(());
+    }
+    render::info("请选择要分析的进程（输入序号，0 返回主菜单）:");
+    for (i, p) in procs.iter().enumerate() {
+        render::choice_item(
+            i + 1,
+            &format!("{} (PID {})", p.name, p.pid),
+            p.executable_path.as_deref().unwrap_or("无法读取路径"),
+        );
+    }
+    let Some(choice) = render::ask_optional("进程序号")? else {
+        return Ok(());
+    };
+    let Ok(index) = choice.trim().parse::<usize>() else {
+        if !choice.trim().is_empty() {
+            render::warn("无效序号，已返回主菜单。");
+        }
+        return Ok(());
+    };
+    if index == 0 {
+        return Ok(());
+    }
+    if index > procs.len() {
+        render::warn("序号超出范围，已返回主菜单。");
+        return Ok(());
+    }
+    let proc_rec = procs[index - 1];
+    start_target_analysis(
+        adapter,
+        TargetSeed::Process {
+            pid: proc_rec.pid,
+            name: proc_rec.name.clone(),
+            executable_path: proc_rec.executable_path.clone(),
+        },
+        state,
+    )
+}
+
+fn start_target_analysis(
+    adapter: &dyn SystemAdapter,
+    seed: TargetSeed,
+    state: &mut ConsoleState,
+) -> Result<()> {
+    render::progress("正在解析目标并关联系统痕迹（可能需要几秒）...");
+    let analysis = analyze_target(adapter, seed)?;
+    let target_path = Path::new(TARGET_PATH);
+    write_json(target_path, &analysis)?;
+
+    render::target_analysis(&analysis, state.verbose);
+    render::scan_report(&analysis.report, target_path, state.verbose, false);
+
+    let quick_only = analysis.quick_shortcut_only;
+    state.target = Some(analysis.clone());
+    state.scan = Some(analysis.report.clone());
+    state.plan = None;
+    state.remove = None;
+
+    if quick_only {
+        render::submenu(
+            "快捷方式快速处理",
+            &[
+                ("1", "仅清理已识别的快捷方式 / 推广入口（保守方案）"),
+                ("2", "稍后在主菜单选择 6 手动选择清理项"),
+                ("0", "返回主菜单"),
+            ],
+        );
+        let Some(choice) = render::ask_optional("请选择")? else {
+            return Ok(());
+        };
+        match choice.trim() {
+            "1" => generate_target_plan(state, PlanStrength::Conservative)?,
+            "2" => render::info("请返回主菜单选择 6 选择清理项并生成计划。"),
+            _ => render::info("已保存目标分析结果。"),
+        }
+        return Ok(());
+    }
+
+    render::submenu(
+        "选择清理方案强度",
+        &[
+            ("1", "保守：仅卸载项 / 快捷方式 / 启动项"),
+            (
+                "2",
+                "标准（推荐）：+ 进程 / 服务 / 驱动 / 计划任务 / WMI / COM / 目录 / 已确认源头",
+            ),
+            ("3", "彻底：+ 注册表残留 / 全部缓存安装包"),
+            ("0", "暂不生成，返回主菜单"),
+        ],
+    );
+    let Some(choice) = render::ask_optional("请选择方案强度（默认 2 标准）")? else {
+        return Ok(());
+    };
+    let strength = match choice.trim() {
+        "1" => Some(PlanStrength::Conservative),
+        "2" | "" => Some(PlanStrength::Standard),
+        "3" => Some(PlanStrength::Thorough),
+        "0" | "q" | "Q" => None,
+        other => {
+            render::warn(&format!("无效选项 {other}，未生成计划。"));
+            None
+        }
+    };
+    if let Some(strength) = strength {
+        generate_target_plan(state, strength)?;
+    } else {
+        render::info("已保存目标分析结果，可稍后在主菜单选择 6 生成计划。");
+    }
+    Ok(())
+}
+
+fn generate_target_plan(state: &mut ConsoleState, strength: PlanStrength) -> Result<()> {
+    let Some(analysis) = state.target.as_ref() else {
+        render::warn("尚未分析目标。");
+        return Ok(());
+    };
+    let ids = default_selection_for_strength(&analysis.report, strength);
+    if ids.is_empty() {
+        render::warn(&format!(
+            "“{}”方案下没有可清理项目，可尝试选择更彻底的方案或手动选择。",
+            strength.label_zh()
+        ));
+        return Ok(());
+    }
+    let plan = build_plan(
+        &analysis.report,
+        &PlanOptions {
+            ids,
+            ..PlanOptions::default()
+        },
+    )?;
+    let plan_path = Path::new(PLAN_PATH);
+    write_json(plan_path, &plan)?;
+    render::plan(&plan, plan_path, false);
+    state.plan = Some(plan);
+    render::info(&format!(
+        "已按“{}”强度生成清理方案；返回主菜单后可选择 7 预览、8 正式清理，或 12 生成免疫策略。",
+        strength.label_zh()
+    ));
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Rule-pack scan / plan / execute / verify
+// ---------------------------------------------------------------------------
 
 fn action_scan(
     adapter: &dyn SystemAdapter,
@@ -199,18 +533,22 @@ fn action_scan(
     write_json(scan_path, &report)?;
     render::scan_report(&report, scan_path, state.verbose, false);
     let had_plan = state.plan.take().is_some();
+    let had_target = state.target.take().is_some();
+    if had_target {
+        let _ = std::fs::remove_file(TARGET_PATH);
+    }
     state.scan = Some(report);
     if had_plan {
-        render::info("扫描已更新，原清理计划已清除，请重新选择“2 选择清理项并生成计划”。");
+        render::info("扫描已更新，原清理计划已清除，请重新选择“6 选择 / 调整清理项并生成计划”。");
     } else {
-        render::info("扫描完成；返回菜单后选择 2 生成清理计划。");
+        render::info("扫描完成；返回菜单后选择 6 生成清理计划。");
     }
     Ok(())
 }
 
 fn action_plan(state: &mut ConsoleState) -> Result<()> {
     let Some(report) = state.scan.as_ref() else {
-        render::warn("尚无扫描结果，请先选择 1 执行只读扫描。");
+        render::warn("尚无扫描结果，请先选择 5 执行规则包扫描，或选择 1-4 分析目标。");
         return Ok(());
     };
     let removable: Vec<(usize, &Finding)> = report
@@ -224,7 +562,6 @@ fn action_plan(state: &mut ConsoleState) -> Result<()> {
         render::info("当前扫描结果中没有可清理项目。");
         return Ok(());
     }
-
     let Some(ids) = selection::select_removable(report, &removable)? else {
         render::info("已取消，返回主菜单。");
         return Ok(());
@@ -241,13 +578,13 @@ fn action_plan(state: &mut ConsoleState) -> Result<()> {
     write_json(plan_path, &plan)?;
     render::plan(&plan, plan_path, false);
     state.plan = Some(plan);
-    render::info("计划已生成；返回菜单后选择 3 预览，选择 4 正式清理。");
+    render::info("计划已生成；返回菜单后选择 7 预览，选择 8 正式清理。");
     Ok(())
 }
 
 fn action_dry_run(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
     let Some(plan) = state.plan.as_ref() else {
-        render::warn("尚未生成清理计划，请先选择 2。");
+        render::warn("尚未生成清理计划，请先选择 6。");
         return Ok(());
     };
     render::progress("正在生成 Dry-Run 预览（不会修改系统）...");
@@ -268,13 +605,13 @@ fn action_dry_run(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Resu
         "Dry-Run 预览",
         false,
     );
-    render::info("以上为预览，未修改系统。确认无误后可在主菜单选择 4 正式清理。");
+    render::info("以上为预览，未修改系统。确认无误后可在主菜单选择 8 正式清理。");
     Ok(())
 }
 
 fn action_cleanup(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
     let Some(plan) = state.plan.as_ref() else {
-        render::warn("尚未生成清理计划，请先选择 2。");
+        render::warn("尚未生成清理计划，请先选择 6。");
         return Ok(());
     };
     render::warn(&format!(
@@ -324,10 +661,10 @@ fn action_cleanup(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Resu
 
     if deferred > 0 {
         render::info(&format!(
-            "有 {deferred} 项需安全模式处理，返回主菜单后可选择 6 进入安全模式编排。"
+            "有 {deferred} 项需安全模式处理，返回主菜单后可选择 13 进入安全模式编排。"
         ));
     } else if succeeded > 0 {
-        render::info("清理完成。建议重启系统后重新打开控制台，选择 5 进行重启复检。");
+        render::info("清理完成。建议重启系统后重新打开控制台，选择 9 进行重启复检。");
     } else if failed > 0 {
         render::warn("存在处理失败项，请查看上方失败原因。");
     }
@@ -354,12 +691,16 @@ fn action_verify(
     state: &mut ConsoleState,
 ) -> Result<()> {
     if !ensure_remove_report(state) {
-        render::warn("还没有清理报告。请先执行“4 正式清理”，或确认 debundle-remove.json 存在。");
+        render::warn("还没有清理报告。请先执行“8 正式清理”，或确认 debundle-remove.json 存在。");
         return Ok(());
     }
     let previous = state.remove.as_ref().expect("checked above");
     render::progress("正在重新扫描系统并对比复检结果...");
-    let fresh = scan_system(adapter, packs)?;
+    let fresh = if let Some(analysis) = state.target.as_ref() {
+        scan_target(adapter, &analysis.profile)?
+    } else {
+        scan_system(adapter, packs)?
+    };
     let verify = verify_after_removal(previous, &fresh);
     let verify_path = Path::new(VERIFY_PATH);
     write_json(verify_path, &verify)?;
@@ -367,10 +708,101 @@ fn action_verify(
     if verify.summary_clean {
         render::success("复检通过，未发现残留或复活项。");
     } else {
-        render::info("复检未完全通过：可根据上方明细重新扫描清理，或使用安全模式（6）。");
+        render::info("复检未完全通过：可根据上方明细重新扫描清理，或使用安全模式（13）。");
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// Anti-resurrection / source tracing
+// ---------------------------------------------------------------------------
+
+fn action_watch_monitor(
+    adapter: &dyn SystemAdapter,
+    packs: &[RulePack],
+    state: &mut ConsoleState,
+) -> Result<()> {
+    loop {
+        render::submenu(
+            "复活监测 / 复活溯源",
+            &[
+                ("1", "实时监听桌面 60 秒（捕获新快捷方式 + 近期进程快照）"),
+                ("2", "检索最近 1 小时日志事件"),
+                ("3", "检索最近 24 小时日志事件"),
+                ("4", "检索最近 7 天日志事件"),
+                ("0", "返回主菜单"),
+            ],
+        );
+        if let Some(analysis) = state.target.as_ref() {
+            render::info(&format!("当前监测目标: {}", analysis.profile.display_name));
+        }
+        let Some(choice) = render::ask_optional("请选择")? else {
+            return Ok(());
+        };
+        match choice.trim() {
+            "0" | "q" | "Q" => return Ok(()),
+            "1" => {
+                render::progress("正在监听桌面 60 秒（每 1000 ms 轮询）...");
+                let mut events = monitor_live(adapter, packs, 60, 1000)?;
+                if let Some(analysis) = state.target.as_ref() {
+                    classify_target_events(&mut events, &analysis.profile);
+                }
+                render::forensic_events(&events, None);
+            }
+            "2" | "3" | "4" => {
+                let minutes: u64 = match choice.trim() {
+                    "2" => 60,
+                    "3" => 1440,
+                    _ => 10080,
+                };
+                render::progress(&format!("正在回溯最近 {minutes} 分钟的日志事件..."));
+                let mut events = inspect_recent_forensics(adapter, packs, minutes)?;
+                if let Some(analysis) = state.target.as_ref() {
+                    classify_target_events(&mut events, &analysis.profile);
+                }
+                render::forensic_events(&events, None);
+            }
+            _ => render::warn("无效选择，请输入 0-4。"),
+        }
+    }
+}
+
+fn action_sources(_adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
+    let mut ask_rebuild = false;
+    {
+        let Some(analysis) = state.target.as_ref() else {
+            render::info("当前没有目标分析结果。请先选择 1-4 分析目标，再排查本地源头。");
+            return Ok(());
+        };
+        render::header("本地源头排查", Some(&analysis.profile.display_name));
+        render::target_sources(&analysis.source_candidates, state.verbose);
+        if !analysis.source_candidates.is_empty() {
+            ask_rebuild = true;
+        }
+        if !analysis.notes.is_empty() {
+            for note in &analysis.notes {
+                render::warn(note);
+            }
+        }
+    }
+    if ask_rebuild {
+        let answer = render::ask_optional(
+            "是否按“彻底”强度重新生成清理方案（纳入全部缓存安装包与源头）? [y/N]",
+        )?;
+        if let Some(ans) = answer {
+            if util::is_yes(&ans) {
+                generate_target_plan(state, PlanStrength::Thorough)?;
+            } else {
+                render::info("已保留当前方案。");
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Safe mode
+// ---------------------------------------------------------------------------
 
 fn action_safemode(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
     loop {
@@ -397,7 +829,7 @@ fn action_safemode(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Res
             "0" | "q" | "Q" => return Ok(()),
             "1" | "2" => {
                 if !ensure_remove_report(state) {
-                    render::warn("没有可用的清理报告，请先执行“4 正式清理”。");
+                    render::warn("没有可用的清理报告，请先执行“8 正式清理”。");
                     continue;
                 }
                 let previous = state.remove.as_ref().expect("checked above");
@@ -445,6 +877,10 @@ fn action_safemode(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Res
     }
 }
 
+// ---------------------------------------------------------------------------
+// Immunization
+// ---------------------------------------------------------------------------
+
 fn choose_pack<'a>(packs: &'a [RulePack]) -> Result<Option<&'a RulePack>> {
     match packs.len() {
         0 => {
@@ -474,112 +910,186 @@ fn choose_pack<'a>(packs: &'a [RulePack]) -> Result<Option<&'a RulePack>> {
 fn action_immunize(
     adapter: &dyn SystemAdapter,
     packs: &[RulePack],
-    _state: &mut ConsoleState,
+    state: &mut ConsoleState,
 ) -> Result<()> {
     loop {
         render::submenu(
             "可逆免疫",
             &[
-                ("1", "生成 Audit 策略 XML 预览（AppLocker + WDAC）"),
-                ("2", "应用免疫策略（写入系统，需管理员）"),
-                ("3", "回滚免疫策略"),
-                ("4", "从已签名文件提取证书指纹"),
+                ("1", "按当前目标：生成 Audit 策略 XML 预览（不修改系统）"),
+                ("2", "按当前目标：应用免疫策略（写入系统，需管理员）"),
+                ("3", "规则包免疫：生成 Audit 策略 XML 预览"),
+                ("4", "规则包免疫：应用策略（写入系统，需管理员）"),
+                ("5", "回滚免疫策略"),
+                ("6", "提取证书指纹"),
                 ("0", "返回主菜单"),
             ],
         );
+        if let Some(analysis) = state.target.as_ref() {
+            render::info(&format!(
+                "当前目标: {}（发布者: {} · 签名: {}）",
+                analysis.profile.display_name,
+                analysis
+                    .profile
+                    .company_name
+                    .as_deref()
+                    .unwrap_or("未知"),
+                analysis
+                    .profile
+                    .signer_status
+                    .as_deref()
+                    .unwrap_or("未知")
+            ));
+        } else {
+            render::info("当前未分析目标；选项 1-2 需先分析目标（主菜单 1-4）。");
+        }
+
         let Some(choice) = render::ask_optional("请选择")? else {
             return Ok(());
         };
         match choice.trim() {
             "0" | "q" | "Q" => return Ok(()),
-            "1" => {
-                let Some(pack) = choose_pack(packs)? else {
+            "1" | "2" => {
+                let Some(analysis) = state.target.as_ref() else {
+                    render::warn("请先分析目标（主菜单 1-4）。");
                     continue;
                 };
-                render::progress("正在生成免疫策略 XML 预览（不会修改系统）...");
                 let state_path = Path::new(IMMUNIZE_DIR).join("immunization-state.json");
-                let imm_state = apply_immunization(
-                    adapter,
-                    pack,
-                    &ApplyImmunizeOptions {
-                        mode: ImmunizationMode::Audit,
-                        block_certs: Vec::new(),
-                        enable_applocker: true,
-                        enable_wdac: true,
-                        output_dir: PathBuf::from(IMMUNIZE_DIR),
-                        dry_run: true,
-                    },
-                )?;
-                render::immunization_state(&imm_state, &state_path, true);
-            }
-            "2" => {
-                let Some(pack) = choose_pack(packs)? else {
-                    continue;
-                };
-                let mode_answer = render::ask(
-                    "执行模式 [A] Audit 审计（推荐）/ [E] Enforce 强制拦截（默认 A）",
-                )?;
-                let mode = match mode_answer.trim().to_ascii_lowercase().as_str() {
-                    "e" | "enforce" => ImmunizationMode::Enforce,
-                    _ => ImmunizationMode::Audit,
-                };
-                let strat = render::ask_optional(
-                    "策略模块: [1] AppLocker  [2] WDAC  [3] 两者（默认 3）",
-                )?
-                .unwrap_or_default();
-                let (enable_applocker, enable_wdac) = match strat.trim() {
-                    "1" => (true, false),
-                    "2" => (false, true),
-                    "" | "3" => (true, true),
-                    other => {
-                        render::warn(&format!("无效选项 {other}，已取消。"));
+                if choice.trim() == "1" {
+                    render::progress("正在生成目标免疫策略 XML 预览（不会修改系统）...");
+                    let preview = apply_target_immunization(
+                        adapter,
+                        &analysis.profile,
+                        &ApplyImmunizeOptions {
+                            mode: ImmunizationMode::Audit,
+                            block_certs: Vec::new(),
+                            enable_applocker: true,
+                            enable_wdac: true,
+                            output_dir: PathBuf::from(IMMUNIZE_DIR),
+                            dry_run: true,
+                        },
+                    )?;
+                    render::immunization_state(&preview, &state_path, true);
+                } else {
+                    if !adapter.is_admin() {
+                        render::warn("应用免疫策略需要管理员权限，请以管理员身份重新打开控制台。");
                         continue;
                     }
-                };
-                let thumbprints = render::ask_optional(
-                    "可选：已核验证书指纹（逗号分隔，留空跳过）",
-                )?
-                .unwrap_or_default();
-                let certs: Vec<String> = thumbprints
-                    .split(|c: char| c == ',' || c == '，' || c.is_whitespace())
-                    .filter(|s| !s.trim().is_empty())
-                    .map(|s| s.trim().to_string())
-                    .collect();
-                let mode_label = match mode {
-                    ImmunizationMode::Audit => "Audit 审计",
-                    ImmunizationMode::Enforce => "Enforce 强制拦截",
-                };
-                render::warn(&format!(
-                    "即将写入免疫策略（模式: {mode_label}，AppLocker: {}，WDAC: {}，指纹: {} 个）。",
-                    if enable_applocker { "是" } else { "否" },
-                    if enable_wdac { "是" } else { "否" },
-                    certs.len()
-                ));
-                if mode == ImmunizationMode::Enforce {
-                    render::warn("Enforce 强制拦截可能影响正常软件运行，建议先使用 Audit 审计模式验证。");
+                    let mode_answer = render::ask_optional(
+                        "执行模式 [A] Audit 审计（推荐）/ [E] Enforce 强制拦截（默认 A）",
+                    )?
+                    .unwrap_or_default();
+                    let mode = match mode_answer.trim().to_ascii_lowercase().as_str() {
+                        "e" | "enforce" => ImmunizationMode::Enforce,
+                        _ => ImmunizationMode::Audit,
+                    };
+                    let mut block_certs = Vec::new();
+                    if let Some(tp) = &analysis.profile.signer_thumbprint {
+                        let answer = render::ask_optional(&format!(
+                            "是否同时把目标有效证书指纹 {tp} 加入不受信任发布者黑名单?（影响同发布者软件）[y/N]"
+                        ))?
+                        .unwrap_or_default();
+                        if util::is_yes(&answer) {
+                            block_certs.push(tp.clone());
+                        }
+                    }
+                    render::warn("即将按当前目标生成并写入 AppLocker + WDAC 免疫策略。");
+                    if mode == ImmunizationMode::Enforce {
+                        render::warn("Enforce 强制拦截可能影响正常软件运行，建议先使用 Audit 审计模式验证。");
+                    }
+                    let answer = render::ask("确认写入系统? [y/N]")?;
+                    if !util::is_yes(&answer) {
+                        render::info("已取消，未修改系统。");
+                        continue;
+                    }
+                    render::progress("正在应用目标免疫策略...");
+                    let imm = apply_target_immunization(
+                        adapter,
+                        &analysis.profile,
+                        &ApplyImmunizeOptions {
+                            mode,
+                            block_certs,
+                            enable_applocker: true,
+                            enable_wdac: true,
+                            output_dir: PathBuf::from(IMMUNIZE_DIR),
+                            dry_run: false,
+                        },
+                    )?;
+                    render::immunization_state(&imm, &state_path, false);
                 }
-                let answer = render::ask("确认写入系统? [y/N]")?;
-                if !util::is_yes(&answer) {
-                    render::info("已取消，未修改系统。");
-                    continue;
-                }
-                render::progress("正在应用免疫策略...");
-                let state_path = Path::new(IMMUNIZE_DIR).join("immunization-state.json");
-                let imm_state = apply_immunization(
-                    adapter,
-                    pack,
-                    &ApplyImmunizeOptions {
-                        mode,
-                        block_certs: certs,
-                        enable_applocker,
-                        enable_wdac,
-                        output_dir: PathBuf::from(IMMUNIZE_DIR),
-                        dry_run: false,
-                    },
-                )?;
-                render::immunization_state(&imm_state, &state_path, false);
             }
-            "3" => {
+            "3" | "4" => {
+                let Some(pack) = choose_pack(packs)? else {
+                    continue;
+                };
+                let state_path = Path::new(IMMUNIZE_DIR).join("immunization-state.json");
+                if choice.trim() == "3" {
+                    render::progress("正在生成规则包免疫策略 XML 预览（不会修改系统）...");
+                    let imm_state = apply_immunization(
+                        adapter,
+                        pack,
+                        &ApplyImmunizeOptions {
+                            mode: ImmunizationMode::Audit,
+                            block_certs: Vec::new(),
+                            enable_applocker: true,
+                            enable_wdac: true,
+                            output_dir: PathBuf::from(IMMUNIZE_DIR),
+                            dry_run: true,
+                        },
+                    )?;
+                    render::immunization_state(&imm_state, &state_path, true);
+                } else {
+                    if !adapter.is_admin() {
+                        render::warn("应用免疫策略需要管理员权限，请以管理员身份重新打开控制台。");
+                        continue;
+                    }
+                    let mode_answer = render::ask_optional(
+                        "执行模式 [A] Audit 审计（推荐）/ [E] Enforce 强制拦截（默认 A）",
+                    )?
+                    .unwrap_or_default();
+                    let mode = match mode_answer.trim().to_ascii_lowercase().as_str() {
+                        "e" | "enforce" => ImmunizationMode::Enforce,
+                        _ => ImmunizationMode::Audit,
+                    };
+                    let thumbprints = render::ask_optional(
+                        "可选：已核验证书指纹（逗号分隔，留空跳过）",
+                    )?
+                    .unwrap_or_default();
+                    let certs: Vec<String> = thumbprints
+                        .split(|c: char| c == ',' || c == '，' || c.is_whitespace())
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| s.trim().to_string())
+                        .collect();
+                    render::warn(&format!(
+                        "即将按规则包写入 AppLocker + WDAC 免疫策略（模式: {}，指纹: {} 个）。",
+                        match mode {
+                            ImmunizationMode::Audit => "Audit 审计",
+                            ImmunizationMode::Enforce => "Enforce 强制拦截",
+                        },
+                        certs.len()
+                    ));
+                    let answer = render::ask("确认写入系统? [y/N]")?;
+                    if !util::is_yes(&answer) {
+                        render::info("已取消，未修改系统。");
+                        continue;
+                    }
+                    render::progress("正在应用免疫策略...");
+                    let imm_state = apply_immunization(
+                        adapter,
+                        pack,
+                        &ApplyImmunizeOptions {
+                            mode,
+                            block_certs: certs,
+                            enable_applocker: true,
+                            enable_wdac: true,
+                            output_dir: PathBuf::from(IMMUNIZE_DIR),
+                            dry_run: false,
+                        },
+                    )?;
+                    render::immunization_state(&imm_state, &state_path, false);
+                }
+            }
+            "5" => {
                 let state_path = Path::new(IMMUNIZE_DIR).join("immunization-state.json");
                 if !state_path.exists() {
                     render::warn("未找到免疫状态文件 ./debundle-immunize/immunization-state.json，无法回滚。");
@@ -595,7 +1105,7 @@ fn action_immunize(
                 let updated = rollback_immunization(adapter, &state_path)?;
                 render::success(&format!("免疫回滚完成，active = {}。", updated.active));
             }
-            "4" => {
+            "6" => {
                 let Some(file) = render::ask_optional("输入已签名文件路径（.exe / .dll / .sys）")?
                 else {
                     return Ok(());
@@ -608,50 +1118,43 @@ fn action_immunize(
                 let info = extract_cert(adapter, file.trim())?;
                 render::cert_info(&info);
             }
-            _ => render::warn("无效选择，请输入 0-4。"),
+            _ => render::warn("无效选择，请输入 0-6。"),
         }
     }
 }
 
-fn action_watch(
+// ---------------------------------------------------------------------------
+// Rules / restore
+// ---------------------------------------------------------------------------
+
+fn action_rules_status(
     adapter: &dyn SystemAdapter,
     packs: &[RulePack],
-    _state: &mut ConsoleState,
+    state: &mut ConsoleState,
 ) -> Result<()> {
-    loop {
-        render::submenu(
-            "复活溯源",
-            &[
-                ("1", "检索最近 1 小时日志事件"),
-                ("2", "检索最近 24 小时日志事件"),
-                ("3", "检索最近 7 天日志事件"),
-                ("4", "实时监听桌面快捷方式 60 秒"),
-                ("0", "返回主菜单"),
-            ],
-        );
-        let Some(choice) = render::ask_optional("请选择")? else {
-            return Ok(());
-        };
-        match choice.trim() {
-            "0" | "q" | "Q" => return Ok(()),
-            "1" | "2" | "3" => {
-                let minutes: u64 = match choice.trim() {
-                    "1" => 60,
-                    "2" => 1440,
-                    _ => 10080,
-                };
-                render::progress(&format!("正在回溯最近 {minutes} 分钟的日志事件..."));
-                let events = inspect_recent_forensics(adapter, packs, minutes)?;
-                render::forensic_events(&events, None);
-            }
-            "4" => {
-                render::progress("正在监听桌面 60 秒（每 1000 ms 轮询）...");
-                let events = monitor_live(adapter, packs, 60, 1000)?;
-                render::forensic_events(&events, None);
-            }
-            _ => render::warn("无效选择，请输入 0-4。"),
-        }
+    render::rules(packs);
+    let boot = adapter
+        .query_boot_state()
+        .unwrap_or_else(|_| "未知".to_string());
+    render::header("系统状态", None);
+    render::info(&format!(
+        "主机 {} · 管理员 {} · 安全模式 {} · 启动状态 {}",
+        adapter.hostname(),
+        if adapter.is_admin() { "是" } else { "否" },
+        if adapter.is_safemode() { "是" } else { "否" },
+        boot
+    ));
+    if let Some(analysis) = state.target.as_ref() {
+        render::info(&format!(
+            "当前目标 {}（识别置信度 {}/100，关联痕迹 {} 项）",
+            analysis.profile.display_name,
+            analysis.profile.identity_confidence,
+            analysis.report.findings.len()
+        ));
+    } else {
+        render::info("当前未选择目标；可按 1-4 指定目标分析。");
     }
+    Ok(())
 }
 
 fn action_restore(adapter: &dyn SystemAdapter, _state: &mut ConsoleState) -> Result<()> {

@@ -10,6 +10,7 @@ use debundle_core::model::{
     ImmunizationState, RemoveReport, SafeModeStage, ScanReport, VerifyReport, VerifyStatus,
 };
 use debundle_core::rules::RulePack;
+use debundle_core::target::{SourceCandidate, TargetAnalysis};
 use std::io::IsTerminal;
 use std::path::Path;
 
@@ -176,6 +177,147 @@ pub fn guide_removable_item(idx: usize, kind: &str, display_name: &str) {
     );
 }
 
+pub fn choice_item(idx: usize, label: &str, detail: &str) {
+    out!(
+        "    {DIM}#{idx:02}{DIM:#}  {TITLE}{}{TITLE:#}  {DIM}· {}{DIM:#}",
+        truncate_middle(label, 40),
+        truncate_middle(detail, term_width().saturating_sub(58))
+    );
+}
+
+pub fn target_sources(sources: &[SourceCandidate], verbose: bool) {
+    if sources.is_empty() {
+        out!("  {DIM}未发现明显的本地源头 / 重建机制候选。{DIM:#}");
+        return;
+    }
+    out!("  {TITLE}疑似本地源头 ({}){TITLE:#}", sources.len());
+    for s in sources {
+        let included = if s.in_standard_plan {
+            paint(GREEN, "纳入标准方案")
+        } else {
+            paint(DIM, "仅提示，不自动清理")
+        };
+        out!(
+            "    {DIM}·{DIM:#} {YELLOW_BOLD}[{}]{YELLOW_BOLD:#} {}  {DIM}· {}{DIM:#}",
+            s.kind,
+            truncate_middle(&s.target, term_width().saturating_sub(42)),
+            included
+        );
+        out!(
+            "       {DIM}{}{DIM:#}",
+            truncate_middle(&s.reason, term_width().saturating_sub(10))
+        );
+        if verbose {
+            out!("       {DIM}置信度 {}/100{DIM:#}", s.confidence);
+        }
+    }
+}
+
+pub fn target_analysis(analysis: &TargetAnalysis, verbose: bool) {
+    let profile = &analysis.profile;
+    header("目标分析", Some(&profile.display_name));
+    out!("  {DIM}名称{DIM:#} {}", profile.display_name);
+    let company = profile.company_name.as_deref().unwrap_or("未知发布者");
+    let signature = if profile.signer_subject.is_some() {
+        paint(GREEN, "✔ 有效签名")
+    } else {
+        let status = profile
+            .signer_status
+            .as_deref()
+            .unwrap_or("无效 / 未签名");
+        paint(YELLOW_BOLD, &format!("⚠ {status}"))
+    };
+    out!("  {DIM}发布者{DIM:#} {company}   {DIM}签名{DIM:#} {signature}");
+    if let Some(root) = &profile.install_root {
+        out!(
+            "  {DIM}安装目录{DIM:#} {}",
+            truncate_middle(root, term_width().saturating_sub(14))
+        );
+    }
+    if !profile.exe_paths.is_empty() {
+        out!(
+            "  {DIM}可执行文件{DIM:#} {}",
+            truncate_middle(&profile.exe_paths.join(" · "), term_width().saturating_sub(14))
+        );
+    } else if !profile.exe_names.is_empty() {
+        out!("  {DIM}可执行文件{DIM:#} {}", profile.exe_names.join(" · "));
+    }
+    if !profile.url_hosts.is_empty() {
+        out!("  {DIM}关联域名{DIM:#} {}", profile.url_hosts.join(", "));
+    }
+    let conf_style = if profile.identity_confidence >= 70 {
+        GREEN
+    } else if profile.identity_confidence >= 40 {
+        YELLOW
+    } else {
+        RED
+    };
+    out!(
+        "  {DIM}识别置信度{DIM:#} {conf_style}{}{conf_style:#} / 100   {DIM}目标类型{DIM:#} {}",
+        profile.identity_confidence,
+        if analysis.quick_shortcut_only {
+            paint(YELLOW, "仅快捷方式 / 推广入口")
+        } else {
+            "程序本体".to_string()
+        }
+    );
+    if !profile.installed_registry_keys.is_empty() {
+        out!(
+            "  {DIM}卸载注册表{DIM:#} {}",
+            truncate_middle(&profile.installed_registry_keys.join(" · "), term_width().saturating_sub(14))
+        );
+    }
+
+    for note in &analysis.notes {
+        out!();
+        warn(note);
+    }
+
+    let total = analysis.report.findings.len();
+    let removable = analysis.report.findings.iter().filter(|f| f.removable).count();
+    let protected = total.saturating_sub(removable);
+    out!();
+    out!(
+        "  {TITLE}关联痕迹 {total} 项{TITLE:#}  {DIM}·{DIM:#}  {GREEN}可清理 {removable}{GREEN:#}  {DIM}·{DIM:#}  {GREEN}受保护 / 待确认 {protected}{GREEN:#}"
+    );
+
+    let mut kinds = std::collections::BTreeMap::<&'static str, usize>::new();
+    for f in &analysis.report.findings {
+        *kinds.entry(f.kind.label_zh()).or_insert(0) += 1;
+    }
+    if !kinds.is_empty() {
+        let summary: Vec<String> = kinds.iter().map(|(k, v)| format!("{k} {v}")).collect();
+        out!("  {DIM}类型分布{DIM:#} {}", summary.join(" · "));
+    }
+
+    out!();
+    target_sources(&analysis.source_candidates, verbose);
+
+    if !analysis.alternatives.is_empty() {
+        out!();
+        out!("  {TITLE}其他候选 ({}){TITLE:#}", analysis.alternatives.len());
+        for alt in &analysis.alternatives {
+            out!(
+                "    {DIM}·{DIM:#} {}  {DIM}— {}{DIM:#}",
+                alt.label,
+                truncate_middle(&alt.detail, term_width().saturating_sub(16))
+            );
+        }
+    }
+
+    if verbose {
+        out!();
+        out!("  {DIM}识别依据{DIM:#}");
+        for ev in &profile.identity_evidence {
+            out!("    {DIM}·{DIM:#} {ev}");
+        }
+        if !profile.tokens.is_empty() {
+            out!("    {DIM}· 标识词: {}{DIM:#}", profile.tokens.join(", "));
+        }
+    }
+    out!();
+}
+
 pub fn warn(msg: &str) {
     out!("  {YELLOW_BOLD}⚠{YELLOW_BOLD:#} {msg}");
 }
@@ -218,7 +360,16 @@ pub fn console_status(
     scan: Option<&ScanReport>,
     plan: Option<&CleanupPlan>,
     remove: Option<&RemoveReport>,
+    target: Option<&TargetAnalysis>,
 ) {
+    let target_text = match target {
+        Some(analysis) => format!(
+            "{TITLE}{}{TITLE:#}",
+            truncate_middle(&analysis.profile.display_name, 48)
+        ),
+        None => paint(DIM, "未选择"),
+    };
+    out!("  {DIM}当前目标{DIM:#} {target_text}");
     let scan_text = match scan {
         Some(report) => {
             let total = report.findings.len();
@@ -266,19 +417,43 @@ pub fn submenu(title: &str, items: &[(&str, &str)]) {
 }
 
 pub fn console_menu(verbose: bool) {
-    let items: [(&str, &str); 10] = [
-        ("1", "只读扫描（不会修改系统）"),
-        ("2", "选择清理项并生成计划"),
-        ("3", "预览清理（Dry-Run，不修改系统）"),
-        ("4", "正式清理（自动备份 + 创建还原点）"),
-        ("5", "重启复检（对比上次清理结果）"),
-        ("6", "安全模式编排（处理锁定项）"),
-        ("7", "可逆免疫（AppLocker / WDAC / 证书）"),
-        ("8", "复活溯源（日志检索 / 实时监听）"),
-        ("9", "查看已加载的规则包"),
-        ("10", "从备份恢复"),
-    ];
-    submenu("操作菜单", &items);
+    out!();
+    out!("  {BRAND}── 目标分析（通用，不依赖 360 规则包）──{BRAND:#}");
+    for (k, label) in [
+        ("1", "指定目标分析（拖入 / 粘贴快捷方式、exe、文件夹）"),
+        ("2", "从桌面快捷方式列表选择"),
+        ("3", "从已安装程序列表选择"),
+        ("4", "从运行中进程列表选择"),
+    ] {
+        out!("    {BRAND}{k:>2}{BRAND:#}  {label}");
+    }
+    out!("  {BRAND}── 规则包扫描（原有）──{BRAND:#}");
+    out!("    {BRAND} 5{BRAND:#}  只读扫描系统（内置 360 等规则包）");
+    out!("  {BRAND}── 清理与验证 ──{BRAND:#}");
+    for (k, label) in [
+        ("6", "选择 / 调整清理项并生成计划"),
+        ("7", "预览清理（Dry-Run，不修改系统）"),
+        ("8", "正式清理（自动备份 + 创建还原点）"),
+        ("9", "重启复检"),
+    ] {
+        out!("    {BRAND}{k:>2}{BRAND:#}  {label}");
+    }
+    out!("  {BRAND}── 防恢复与溯源 ──{BRAND:#}");
+    for (k, label) in [
+        ("10", "复活监测 / 追踪创建者"),
+        ("11", "清理本地源头（缓存安装包 / 更新任务 / 服务）"),
+        ("12", "可逆免疫（证书 / AppLocker / WDAC）"),
+        ("13", "安全模式编排"),
+    ] {
+        out!("    {BRAND}{k:>2}{BRAND:#}  {label}");
+    }
+    out!("  {BRAND}── 其他 ──{BRAND:#}");
+    for (k, label) in [
+        ("14", "规则包与系统状态"),
+        ("15", "从备份恢复"),
+    ] {
+        out!("    {BRAND}{k:>2}{BRAND:#}  {label}");
+    }
     out!(
         "    {BRAND} v{BRAND:#}  完整证据链显示（当前: {}）",
         if verbose {
@@ -1062,21 +1237,25 @@ pub fn immunization_state(state: &ImmunizationState, state_path: &Path, dry_run:
     let bin = bin_name();
     out!();
     if dry_run {
-        out!("  {BRAND}下一步{BRAND:#} 检查生成的策略 XML，确认后加 --confirm 应用（需要管理员权限）:");
-        out!(
-            "       {}",
-            paint(
-                DIM,
-                &format!(
-                    "{bin} immunize apply --rule-pack {} --mode {} --applocker --wdac --confirm",
-                    state.rule_pack_id,
-                    match state.mode {
-                        ImmunizationMode::Audit => "audit",
-                        ImmunizationMode::Enforce => "enforce",
-                    }
+        if state.rule_pack_id.starts_with("target-") {
+            out!("  {BRAND}下一步{BRAND:#} 检查生成的策略 XML；确认后返回控制台选择 12 → 2 应用按当前目标的免疫策略（需要管理员权限）。");
+        } else {
+            out!("  {BRAND}下一步{BRAND:#} 检查生成的策略 XML，确认后加 --confirm 应用（需要管理员权限）:");
+            out!(
+                "       {}",
+                paint(
+                    DIM,
+                    &format!(
+                        "{bin} immunize apply --rule-pack {} --mode {} --applocker --wdac --confirm",
+                        state.rule_pack_id,
+                        match state.mode {
+                            ImmunizationMode::Audit => "audit",
+                            ImmunizationMode::Enforce => "enforce",
+                        }
+                    )
                 )
-            )
-        );
+            );
+        }
     } else {
         out!("  {BRAND}下一步{BRAND:#} 如需撤销上述策略（需管理员权限）:");
         out!(
