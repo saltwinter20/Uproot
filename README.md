@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/icon.png" width="128" height="128" alt="Uproot icon" />
+
 # Uproot（净根）
 
 **可扩展的 Windows 卸载残留清理与启动项审计工具**
