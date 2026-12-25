@@ -22,6 +22,14 @@ impl WindowsAdapter {
     pub fn new() -> Self {
         Self
     }
+
+    fn clear_safemode_run_once(&self) -> Result<()> {
+        run_ps(
+            "Remove-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce' -Name '*debundle_safemode' -ErrorAction SilentlyContinue",
+            &[],
+        )?;
+        Ok(())
+    }
 }
 
 impl Default for WindowsAdapter {
@@ -98,17 +106,24 @@ fn is_access_denied_msg(msg: &str) -> bool {
 }
 
 fn clear_readonly_recursive(path: &Path) {
-    if let Ok(meta) = fs::metadata(path) {
-        let mut perms = meta.permissions();
-        if perms.readonly() {
-            perms.set_readonly(false);
-            let _ = fs::set_permissions(path, perms);
-        }
-        if meta.is_dir() {
-            if let Ok(entries) = fs::read_dir(path) {
-                for entry in entries.flatten() {
-                    clear_readonly_recursive(&entry.path());
-                }
+    // symlink_metadata does not follow symlinks/junctions, so we never chmod
+    // files outside the removal target through a reparse point.
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    let file_type = meta.file_type();
+    if file_type.is_symlink() {
+        return;
+    }
+    let mut perms = meta.permissions();
+    if perms.readonly() {
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(path, perms);
+    }
+    if file_type.is_dir() {
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                clear_readonly_recursive(&entry.path());
             }
         }
     }
@@ -162,7 +177,9 @@ function Get-SignerSafe([string]$p) {
     if (Test-Path -LiteralPath $clean -PathType Leaf) {
         try {
             $sig = Get-AuthenticodeSignature -LiteralPath $clean -ErrorAction Stop
-            if ($sig.SignerCertificate) { $result = $sig.SignerCertificate.Subject }
+            # Only trust the publisher subject when Windows reports a valid signature.
+            # A self-signed/revoked/tampered file can still expose a SignerCertificate.
+            if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate) { $result = $sig.SignerCertificate.Subject }
         } catch {}
     }
     $signerCache[$key] = $result
@@ -570,20 +587,32 @@ Set-Content -LiteralPath $env:DEBUNDLE_OUT -Value $xml -Encoding UTF8
             ArtifactKind::Service | ArtifactKind::Driver => {
                 let out_file = backup_dir.join(format!("{}.reg", stem));
                 let key = format!("HKLM\\SYSTEM\\CurrentControlSet\\Services\\{}", target);
-                let _ = run_cmd(
+                let out = run_cmd(
                     "reg.exe",
                     &["export", &key, &out_file.display().to_string(), "/y"],
                 )?;
+                if !out.status.success() {
+                    anyhow::bail!(
+                        "reg.exe export 失败: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    );
+                }
                 Ok(Some(out_file.display().to_string()))
             }
             ArtifactKind::InstalledApp
             | ArtifactKind::ComOrShellExtension
             | ArtifactKind::RegistryLeftover => {
                 let out_file = backup_dir.join(format!("{}.reg", stem));
-                let _ = run_cmd(
+                let out = run_cmd(
                     "reg.exe",
                     &["export", target, &out_file.display().to_string(), "/y"],
                 )?;
+                if !out.status.success() {
+                    anyhow::bail!(
+                        "reg.exe export 失败: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    );
+                }
                 Ok(Some(out_file.display().to_string()))
             }
             ArtifactKind::RunKey => {
@@ -600,7 +629,7 @@ Set-Content -LiteralPath $env:DEBUNDLE_OUT -Value $xml -Encoding UTF8
                         .and_then(|n| n.to_str())
                         .unwrap_or("shortcut.bak");
                     let out_file = backup_dir.join(format!("{}_{}", stem, fname));
-                    let _ = fs::copy(src, &out_file);
+                    fs::copy(src, &out_file)?;
                     return Ok(Some(out_file.display().to_string()));
                 }
                 Ok(None)
@@ -682,11 +711,19 @@ Unregister-ScheduledTask -TaskPath $tp -TaskName $tn -Confirm:$false -ErrorActio
                 }
             }
             ArtifactKind::WmiSubscription => {
+                // Remove only bindings/filters with the exact filter name and the
+                // consumers actually referenced by those bindings. Never use a
+                // wildcard match on consumer names (could remove unrelated WMI
+                // subscriptions), and surface failures instead of claiming success.
                 let script = r#"
 $name = $env:DEBUNDLE_TARGET
-Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding | Where-Object { $_.Filter.Name -eq $name } | Remove-CimInstance -ErrorAction SilentlyContinue
-Get-CimInstance -Namespace root\subscription -ClassName CommandLineEventConsumer | Where-Object { $_.Name -like "*$name*" } | Remove-CimInstance -ErrorAction SilentlyContinue
-Get-CimInstance -Namespace root\subscription -ClassName __EventFilter | Where-Object { $_.Name -eq $name } | Remove-CimInstance -ErrorAction SilentlyContinue
+$bindings = @(Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding | Where-Object { $_.Filter.Name -eq $name })
+$consumerNames = @($bindings | ForEach-Object { $_.Consumer.Name } | Where-Object { $_ } | Select-Object -Unique)
+foreach ($b in $bindings) { $b | Remove-CimInstance -ErrorAction Stop }
+foreach ($cn in $consumerNames) {
+    Get-CimInstance -Namespace root\subscription -ClassName CommandLineEventConsumer | Where-Object { $_.Name -eq $cn } | Remove-CimInstance -ErrorAction Stop
+}
+Get-CimInstance -Namespace root\subscription -ClassName __EventFilter | Where-Object { $_.Name -eq $name } | Remove-CimInstance -ErrorAction Stop
 "#;
                 run_ps(script, &[("DEBUNDLE_TARGET", target)])
                     .map(|_| "已清除 WMI 永久事件订阅".to_string())
@@ -731,8 +768,15 @@ Remove-ItemProperty -Path $key -Name $val -ErrorAction Stop
             ArtifactKind::Process => {
                 let script = r#"
 $t = $env:DEBUNDLE_TARGET
-if ($t -match '^(\d+):') {
-    Stop-Process -Id ([int]$matches[1]) -Force -ErrorAction Stop
+if ($t -match '^(\d+):(.+)$') {
+    $targetPid = [int]$matches[1]
+    $expectedName = $matches[2].Trim()
+    $p = Get-CimInstance Win32_Process -Filter "ProcessId=$targetPid" -ErrorAction Stop
+    if (-not $p) { throw "PID $targetPid 不存在（可能已退出）" }
+    if ($p.Name -ne $expectedName) {
+        throw "PID $targetPid 已被其他进程复用 ($($p.Name) != $expectedName)，拒绝终止"
+    }
+    Stop-Process -Id $targetPid -Force -ErrorAction Stop
 } else {
     Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $t } | ForEach-Object {
         Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop
@@ -838,28 +882,52 @@ if ($t -match '^(\d+):') {
     }
 
     fn enable_one_shot_safemode(&self, resume_command: &str) -> Result<()> {
-        let out = run_cmd("bcdedit.exe", &["/set", "{current}", "safeboot", "minimal"])?;
+        // Register the RunOnce resume command FIRST. If this fails, boot config
+        // is untouched. If bcdedit then fails, roll the RunOnce entry back so
+        // the machine can never be left with safeboot armed and no executor.
+        // Prefix `*` ensures Windows executes the RunOnce entry even in Safe Mode!
+        run_ps(
+            "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce' -Name '*debundle_safemode' -Value $env:DEBUNDLE_RESUME -Force",
+            &[("DEBUNDLE_RESUME", resume_command)],
+        )
+        .context("写入一次性安全模式 RunOnce 启动项失败，未修改启动配置")?;
+
+        let out = match run_cmd("bcdedit.exe", &["/set", "{current}", "safeboot", "minimal"]) {
+            Ok(out) => out,
+            Err(e) => {
+                let _ = self.clear_safemode_run_once();
+                return Err(e).context("执行 bcdedit 失败");
+            }
+        };
         if !out.status.success() {
+            let _ = self.clear_safemode_run_once();
             anyhow::bail!(
                 "设置 safeboot 失败: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             );
         }
-        // Prefix `*` ensures Windows executes the RunOnce entry even in Safe Mode!
-        let _ = run_ps(
-            "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce' -Name '*debundle_safemode' -Value $env:DEBUNDLE_RESUME -Force",
-            &[("DEBUNDLE_RESUME", resume_command)],
-        )?;
         Ok(())
     }
 
     fn disable_safemode(&self) -> Result<()> {
-        let _ = run_cmd("bcdedit.exe", &["/deletevalue", "{current}", "safeboot"]);
-        let _ = run_ps(
-            "Remove-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce' -Name '*debundle_safemode' -ErrorAction SilentlyContinue",
-            &[],
-        );
-        Ok(())
+        let out = run_cmd("bcdedit.exe", &["/deletevalue", "{current}", "safeboot"]);
+        let _ = self.clear_safemode_run_once();
+        match out {
+            Ok(out) if out.status.success() => Ok(()),
+            Ok(out) => {
+                // `deletevalue` fails when the value is already absent; only treat
+                // it as an error if safeboot is still present in the boot store.
+                if self.query_boot_state().map(|s| s == "normal").unwrap_or(false) {
+                    Ok(())
+                } else {
+                    anyhow::bail!(
+                        "清除 safeboot 失败: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    )
+                }
+            }
+            Err(e) => Err(e),
+        }
     }
 
     fn extract_cert_info(&self, file_path: &str) -> Result<CertInfo> {
