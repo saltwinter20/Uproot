@@ -84,3 +84,171 @@ body {
 .selectable {
   user-select: text;
 }
+
+/* ---------------------------------------------------------------------------
+ * Motion system — crisp, native desktop feel (GPU-composited + reduced-motion)
+ * ------------------------------------------------------------------------- */
+:root {
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Page / tab switch */
+.page-fade-enter-active {
+  transition: opacity 200ms var(--ease-out-soft), transform 220ms var(--ease-out-expo);
+}
+.page-fade-leave-active {
+  transition: opacity 110ms ease-in, transform 110ms ease-in;
+}
+.page-fade-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+.page-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* Cards & inline banners */
+.card-reveal-enter-active {
+  transition: opacity 220ms var(--ease-out-soft), transform 260ms var(--ease-out-expo);
+}
+.card-reveal-leave-active {
+  transition: opacity 150ms ease-in, transform 150ms ease-in;
+}
+.card-reveal-enter-from {
+  opacity: 0;
+  transform: translateY(10px) scale(0.99);
+}
+.card-reveal-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.99);
+}
+
+/* Modals (backdrop fade + inner panel pop) */
+.modal-fade-enter-active,
+.modal-fade-leave-active {
+  transition: opacity 190ms var(--ease-out-soft);
+}
+.modal-fade-enter-active .modal-panel,
+.modal-fade-leave-active .modal-panel {
+  transition: opacity 200ms var(--ease-out-soft), transform 240ms var(--ease-out-expo);
+}
+.modal-fade-enter-from,
+.modal-fade-leave-to {
+  opacity: 0;
+}
+.modal-fade-enter-from .modal-panel {
+  opacity: 0;
+  transform: translateY(12px) scale(0.96);
+}
+.modal-fade-leave-to .modal-panel {
+  opacity: 0;
+  transform: translateY(6px) scale(0.975);
+}
+
+/* Docked bottom action bar */
+.bar-slide-enter-active {
+  transition: opacity 220ms var(--ease-out-soft), transform 260ms var(--ease-out-expo);
+}
+.bar-slide-leave-active {
+  transition: opacity 150ms ease-in, transform 150ms ease-in;
+}
+.bar-slide-enter-from,
+.bar-slide-leave-to {
+  opacity: 0;
+  transform: translateY(100%);
+}
+
+/* Floating error toast */
+.toast-slide-enter-active {
+  transition: opacity 220ms var(--ease-out-soft), transform 260ms var(--ease-out-expo);
+}
+.toast-slide-leave-active {
+  transition: opacity 160ms ease-in, transform 160ms ease-in;
+}
+.toast-slide-enter-from,
+.toast-slide-leave-to {
+  opacity: 0;
+  transform: translateX(18px) scale(0.98);
+}
+
+/* Header toast badge */
+.badge-pop-enter-active {
+  transition: opacity 180ms var(--ease-out-soft), transform 220ms var(--ease-out-expo);
+}
+.badge-pop-leave-active {
+  transition: opacity 140ms ease-in, transform 140ms ease-in;
+}
+.badge-pop-enter-from {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.94);
+}
+.badge-pop-leave-to {
+  opacity: 0;
+  transform: translateY(-2px) scale(0.96);
+}
+
+/* Options popover */
+.popover-pop-enter-active {
+  transition: opacity 160ms var(--ease-out-soft), transform 200ms var(--ease-out-expo);
+  transform-origin: top right;
+}
+.popover-pop-leave-active {
+  transition: opacity 110ms ease-in, transform 110ms ease-in;
+  transform-origin: top right;
+}
+.popover-pop-enter-from,
+.popover-pop-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.96);
+}
+
+/* Smooth CSS accordion (groups, expandable details) */
+.accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 220ms var(--ease-out-expo), opacity 180ms var(--ease-out-soft);
+}
+.accordion[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.accordion > .accordion-inner {
+  overflow: hidden;
+}
+
+/* Step checkmark pop */
+@keyframes step-pop {
+  0% {
+    transform: scale(0.7);
+    opacity: 0.5;
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.step-dot-done {
+  animation: step-pop 280ms var(--ease-out-expo);
+}
+
+/* Subtle modal backdrop blur */
+.modal-backdrop {
+  backdrop-filter: blur(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
