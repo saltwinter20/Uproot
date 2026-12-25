@@ -1514,7 +1514,7 @@ onBeforeUnmount(() => {
         <img src="/favicon.png" alt="Uproot icon" class="h-8 w-8 rounded-lg shadow-xs" />
         <div class="min-w-0">
           <div class="truncate text-sm font-semibold tracking-tight">Uproot</div>
-          <div class="truncate text-[11px] text-muted-foreground">{{ t('卸载残留清理与启动项审计 v0.3') }}</div>
+          <div class="truncate text-[11px] text-muted-foreground">{{ t('卸载残留清理与启动项审计 v0.4') }}</div>
         </div>
       </div>
       <nav class="flex-1 space-y-1 p-3">

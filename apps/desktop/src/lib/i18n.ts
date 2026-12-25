@@ -6,7 +6,7 @@ const STORAGE_KEY = 'uproot-locale'
 
 const en: Record<string, string> = {
   // Sidebar / app chrome
-  '卸载残留清理与启动项审计 v0.3': 'Leftover cleanup & startup audit v0.3',
+  '卸载残留清理与启动项审计 v0.4': 'Leftover cleanup & startup audit v0.4',
   'Uproot — Windows 卸载残留清理与启动项审计': 'Uproot — Windows leftover cleanup & startup audit',
   '清理工作台': 'Cleanup Workbench',
   '重启复检': 'Post-reboot Verify',

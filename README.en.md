@@ -240,8 +240,8 @@ Push a `v*` tag or trigger `.github/workflows/release-windows.yml` manually. Git
 5. Create a GitHub Release automatically when a tag is pushed.
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 ## Windows VM Testing

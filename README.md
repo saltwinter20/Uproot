@@ -245,8 +245,8 @@ pnpm dev         # 浏览器预览模式（自动使用内置模拟数据）
 5. 在 tag 推送时自动创建 GitHub Release。
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 ## Windows 虚拟机实测
