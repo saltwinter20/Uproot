@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Uproot — Windows 卸载残留清理工具",
+        "title": "Uproot",
         "width": 1240,
         "height": 820,
         "minWidth": 980,
