@@ -1,12 +1,67 @@
+<div align="center">
+
 # Uproot（净根）
 
-可扩展的 **Windows 卸载残留清理与启动项审计工具**，首发内置 **360 系列规则包**（`rules/qihoo-360.toml`）。
+**可扩展的 Windows 卸载残留清理与启动项审计工具**
 
-> 本项目为开源个人项目，与北京奇虎科技有限公司（Qihoo 360）及其关联公司**无任何隶属、合作、赞助或授权关系**；软件名称与商标归各自权利人所有。请仅在本人拥有或获授权的设备上使用，并先阅读 [DISCLAIMER.md](DISCLAIMER.md)。
+[![Release](https://img.shields.io/github/v/release/saltwinter20/Uproot?color=blue)](https://github.com/saltwinter20/Uproot/releases)
+[![Build Windows Release](https://github.com/saltwinter20/Uproot/actions/workflows/release-windows.yml/badge.svg)](https://github.com/saltwinter20/Uproot/actions/workflows/release-windows.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![Rust 1.85+](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)
+![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4.svg)
 
-采用 **Cargo Workspace + Tauri 2 + Vue 3 + TypeScript + Vite + Tailwind CSS + shadcn-vue** 混合架构：
-- **桌面 GUI（`apps/desktop`）**：提供现代中文界面（分组折叠、证据链详情、预览/清理、重启复检、安全模式向导、可逆策略防护 XML 预览、变更溯源时间线、浅色/深色主题）。
-- **无头单文件 CLI（`crates/uproot-cli`）**：零 WebView2 依赖，既可独立在命令行使用，也作为 **安全模式（Safe Mode）清理执行器**（避免最小安全模式下 WebView2 白屏或无法启动）。
+**简体中文** | [English](README.en.md)
+
+</div>
+
+> [!WARNING]
+> 本项目为开源个人项目，与北京奇虎科技有限公司（Qihoo 360）及其关联公司**无任何隶属、合作、赞助或授权关系**；软件名称与商标归各自权利人所有。请仅在本人拥有或获授权的设备上使用，使用前请阅读 [DISCLAIMER.md](DISCLAIMER.md)。
+
+## 目录
+
+- [项目简介](#项目简介)
+- [架构概览](#架构概览)
+- [核心能力](#核心能力)
+- [目录结构](#目录结构)
+- [下载与安装](#下载与安装)
+- [命令行使用](#命令行使用)
+- [图形界面](#图形界面)
+- [本地开发与构建](#本地开发与构建)
+- [Windows 虚拟机实测](#windows-虚拟机实测)
+- [免责声明](#免责声明)
+- [许可证](#许可证)
+
+## 项目简介
+
+**Uproot** 是一款面向 Windows 10/11 的开源清理工具，聚焦于**软件卸载残留、启动项与持久化痕迹的审计和清理**。首发内置 **360 系列规则包**（`rules/qihoo-360.toml`），同时也支持对任意目标软件进行通用分析。
+
+- **先扫描、后确认**：默认只读扫描与 Dry-Run 预览，不自动修改系统。
+- **可备份、可恢复**：支持自动备份、系统还原点与从备份恢复。
+- **可回滚的策略防护**：AppLocker / WDAC / 证书黑名单默认审计模式，支持一键回滚。
+- **可解释的证据链**：扫描结果附带发布者签名、路径、服务/计划任务等证据。
+
+## 架构概览
+
+| 模块 | 路径 | 说明 |
+|---|---|---|
+| 核心引擎 | `crates/uproot-core` | 规则加载、7 层扫描、清理计划与哈希校验、备份执行、复检、安全模式编排、策略防护、变更溯源 |
+| 无头 CLI | `crates/uproot-cli` | 零 WebView2 依赖的单文件 CLI，可独立运行，也作为安全模式与 UAC 提权 worker |
+| 桌面 GUI | `apps/desktop` | Tauri 2 + Vue 3 + TypeScript + Vite + Tailwind CSS + shadcn-vue |
+
+**技术栈**：Rust 1.85+ · Cargo Workspace · Tauri 2 · Vue 3 · TypeScript · Vite · Tailwind CSS v4 · shadcn-vue
+
+## 核心能力
+
+1. **7 层只读扫描**：已安装程序、进程、服务、内核驱动、计划任务、`Run`/`RunOnce`、启动项、WMI 永久事件订阅、COM/Shell 扩展、桌面/菜单 `.lnk`/`.url` 快捷方式、程序目录、缓存安装包、注册表残留。
+2. **安全边界与误报防护**：基于 Authenticode 签名与多维规则打分；内置排除 `Autodesk Fusion 360`、`Insta360`、`Xbox 360 xusb22.sys`；浏览器 `User Data` 默认锁定保护，并拒绝删除包含受保护用户数据的外层目录。
+3. **备份清理与重启复检**：SHA-256 校验报告与计划以防篡改；默认 Dry-Run，需显式确认；自动备份 `.reg`、计划任务 `.xml`、快捷方式并创建系统还原点；支持重启后 `verify` 差异复检。
+4. **安全模式一次性编排**：遇到被占用驱动或锁定目录时自动转交队列，写入一次性 `bcdedit safeboot minimal` + `*RunOnce` 调用 `uproot-cli.exe` 执行，完成后无论成败强制恢复正常启动。
+5. **可逆策略防护**：默认 `audit` 审计模式，不硬编码未验证指纹；内置 `extract-cert` 提取真实签名指纹，支持 Untrusted Publishers 证书黑名单、AppLocker XML（含默认 Allow 规则）与 WDAC Supplemental Policy XML，全部支持一键回滚。
+6. **变更溯源与残留复现追踪**：检索 TaskScheduler 106、安全日志 4697/4698、Sysmon 1/11，并支持 `watch live` 实时监控桌面快捷方式创建。
+7. **通用目标分析**：不只依赖内置规则包。可拖入/粘贴桌面快捷方式、`.lnk`/`.url`/`.exe`/文件夹，或从桌面快捷方式、已安装程序、运行中进程列表选择目标，自动解析目标身份、关联持久化/残留痕迹与疑似本地源头，并生成 **保守 / 标准 / 彻底** 三档清理方案。
+   - 自动区分程序本体、用户数据/低置信保护项与“同发布者但安装目录独立”的其他软件（仅提示、不自动清理）。
+   - 疑似源头（缓存安装包、更新计划任务、WMI 事件订阅等）纳入标准方案；彻底方案额外包含注册表残留与全部缓存安装包。
+   - 清理后可复用同一目标画像复检（`scan_target`）、启动 60 秒变更监测并追踪创建者，也可按目标生成可逆策略防护（AppLocker 路径/发布者、WDAC、可选证书指纹黑名单）。
 
 ## 目录结构
 
@@ -23,33 +78,36 @@ uproot/
 ├── rules/qihoo-360.toml              # 首发 360 系列规则包
 ├── docs/windows-test-matrix.md       # Windows 10/11 虚拟机端到端验收矩阵
 ├── scripts/simulate-360-test.ps1     # 无害 Windows VM 模拟样本脚本
-└── .github/workflows/release-windows.yml  # windows-latest 自动构建 CLI + NSIS 安装包并发布 Release
+└── .github/workflows/release-windows.yml  # 自动构建 CLI + NSIS 安装包并发布 Release
 ```
 
-## 核心能力
+## 下载与安装
 
-1. **7 层全链路只读扫描**：已安装程序、进程、服务、内核驱动、计划任务、`Run`/`RunOnce`、启动项、WMI 永久事件订阅、COM/Shell 扩展、桌面/菜单 `.lnk`/`.url` 快捷方式、程序目录、缓存安装包、注册表残留。
-2. **安全边界与防误报**：基于 Authenticode 签名与多维规则打分，内置排除（`Autodesk Fusion 360`、`Insta360`、`Xbox 360 xusb22.sys`）；浏览器 `User Data` 默认锁定保护，且拒绝删除包含受保护用户数据的外层目录。
-3. **备份清理与重启复检**：SHA-256 校验报告/计划防篡改；默认 Dry-Run，需显式确认；自动备份 `.reg`、计划任务 `.xml`、快捷方式及创建系统还原点；支持重启后 `verify` 差异复检。
-4. **安全模式一次性编排**：遇到被占用驱动/锁定目录时自动转交队列，写入一次性 `bcdedit safeboot minimal` + `*RunOnce` 调用 `uproot-cli.exe` 执行，完成后无论成败强制恢复正常启动。
-5. **可逆策略防护**：默认 `audit` 审计模式，不硬编码未验证指纹；内置 `extract-cert` 提取真实签名指纹，支持 Untrusted Publishers 证书黑名单、AppLocker XML（含默认 Allow 规则）与 WDAC Supplemental Policy XML，全部支持一键回滚。
-6. **变更溯源与残留复现追踪**：检索 TaskScheduler 106、安全日志 4697/4698、Sysmon 1/11，并支持 `watch live` 实时监控桌面快捷方式创建。
-7. **通用目标分析（任意软件）**：不只依赖内置 360 规则包。拖入/粘贴桌面快捷方式、`.lnk`/`.url`/`.exe`/文件夹（或从桌面快捷方式、已安装程序、运行中进程列表选择），自动解析目标身份、关联持久化/残留痕迹与疑似本地源头，生成 **保守 / 标准 / 彻底** 三档清理方案。
-   - 自动区分程序本体、用户数据/低置信保护项与“同发布者但安装目录独立”的其他软件（仅提示、不自动清理）。
-   - 疑似源头（缓存安装包、更新计划任务、WMI 事件订阅等）纳入标准方案；彻底方案额外包含注册表残留与全部缓存安装包。
-   - 清理后可按同一目标画像复检（`scan_target`）、启动 60 秒变更监测并追踪创建者，并可按目标生成可逆策略防护（AppLocker 路径/发布者、WDAC、可选证书指纹黑名单）。
+推荐从 [GitHub Releases](https://github.com/saltwinter20/Uproot/releases) 下载自动构建的产物：
 
-## 命令行（CLI）使用
+| 文件 | 说明 |
+|---|---|
+| `Uproot_x.y.z_x64-setup.exe` | 桌面安装包（内含 `uproot-cli.exe` sidecar） |
+| `uproot-cli.exe` | 独立命令行工具 |
+| `SHA256SUMS.txt` | 所有发布文件的 SHA-256 校验值 |
 
-`uproot-cli.exe` 是零 WebView2 依赖的单文件 CLI，既可直接使用，也作为安全模式 / UAC 提权 worker。
+> [!NOTE]
+> 当前发布产物未做代码签名，Windows SmartScreen 可能提示“未知发布者”。请核对 `SHA256SUMS.txt`，或参考[本地开发与构建](#本地开发与构建)自行编译。
 
-### 交互式控制台（推荐，无需记参数）
+## 命令行使用
+
+`uproot-cli.exe` 是零 WebView2 依赖的单文件 CLI，既可直接使用，也作为安全模式与 UAC 提权 worker。
+
+### 交互式控制台（推荐）
 
 直接运行 `uproot-cli.exe`（或 `uproot-cli.exe console`，别名 `tui`）即可进入常驻交互控制台：
 
 ```powershell
 .\uproot-cli.exe
 ```
+
+<details>
+<summary>展开控制台菜单预览</summary>
 
 ```text
 ◆ Uproot 控制台  · 输入序号即可操作，无需记参数 · 0 退出
@@ -81,25 +139,25 @@ uproot/
      0  退出控制台
 ```
 
-- **通用目标分析**：选项 `1` 可直接粘贴路径（Windows Terminal 支持把桌面快捷方式拖进窗口自动粘贴完整路径）；选项 `2/3/4` 可从桌面快捷方式、已安装程序、运行中进程列表按序号选择目标，无需记住任何参数。
-- 分析后自动展示识别卡片（名称/发布者/签名/安装目录/置信度）、关联痕迹统计、疑似本地源头与其他候选，并让你选择 **保守 / 标准 / 彻底** 方案强度；随后可直接 `7` 预览、`8` 正式清理。
+</details>
+
+**使用要点**
+
+- **通用目标分析**：选项 `1` 可直接粘贴路径（Windows Terminal 支持把桌面快捷方式拖进窗口自动粘贴完整路径）；选项 `2/3/4` 可从桌面快捷方式、已安装程序、运行中进程列表按序号选择目标，无需记忆参数。
+- 分析后自动展示识别卡片（名称/发布者/签名/安装目录/置信度）、关联痕迹统计、疑似本地源头与其他候选，并选择 **保守 / 标准 / 彻底** 方案；随后可直接 `7` 预览、`8` 正式清理。
 - **变更监测**：`9` 复检会自动按当前目标画像重新扫描；`10` 支持 60 秒桌面变更监测与日志回溯，并按目标画像标记可疑事件；`11` 展示并可将源头纳入清理；`12` 可按当前目标生成 AppLocker/WDAC 策略防护（默认 Audit，可回滚，可选证书指纹黑名单）。
-- 控制台会持续运行，每次操作后回到菜单；单个操作出错只打印错误，不会退出控制台。
-- 启动时自动加载当前目录已有的 `uproot-target.json` / `uproot-scan.json` / `uproot-plan.json` / `uproot-remove.json`，重启后重新打开控制台可直接继续复检、变更监测或安全模式编排。
-- 选择清理项时支持 `A` 全选、`M` 按扫描序号/编号手动选择（如 `1,3,8`）、`Q` 取消返回；所有破坏性操作（正式清理、写入策略防护、修改 safeboot）都会再次确认。
-- 菜单中按 `v` 可随时切换完整证据链显示；也可以在启动时加 `--verbose`。
+- 控制台持续运行，每次操作后回到菜单；单个操作出错只打印错误，不会退出控制台。
+- 启动时自动加载当前目录已有的 `uproot-target.json` / `uproot-scan.json` / `uproot-plan.json` / `uproot-remove.json`，重启后可直接继续复检、变更监测或安全模式编排。
+- 选择清理项时支持 `A` 全选、`M` 按扫描序号/编号手动选择（如 `1,3,8`）、`Q` 取消返回；所有破坏性操作都会再次确认。
+- 菜单中按 `v` 可切换完整证据链显示；也可以在启动时加 `--verbose`。
 
-### GUI 目标分析页
-
-桌面端新增“目标分析”页：支持将桌面快捷方式 / `.url` / `.exe` / 文件夹直接拖入拖拽区（Tauri 客户端），或粘贴路径；自动展示目标识别卡片、疑似本地源头、同发布者候选、三档清理方案按钮、Dry-Run 预览、正式清理、目标策略防护预览/应用。浏览器预览模式提供“使用示例：RogueBox 示例软件”一键演示。
-
-### 一次性线性引导与脚本子命令
+### 常用子命令
 
 ```powershell
 # 一次性线性引导（扫描 → 选择 → 计划 → Dry-Run 预览 → 确认清理）
 .\uproot-cli.exe guide
 
-# 自动化 / 脚本使用子命令
+# 分步执行
 .\uproot-cli.exe scan --out uproot-scan.json              # 只读扫描（默认按产品分组显示）
 .\uproot-cli.exe scan --verbose --out uproot-scan.json    # 显示完整证据链
 .\uproot-cli.exe plan --scan uproot-scan.json --all-removable
@@ -117,22 +175,35 @@ uproot/
 .\uproot-cli.exe watch events --since-minutes 120
 ```
 
-终端体验：
+| 子命令 | 作用 |
+|---|---|
+| `console`（别名 `tui`） | 常驻交互式控制台 |
+| `guide` | 一次性线性引导流程 |
+| `scan` / `plan` / `remove` / `verify` | 扫描 → 计划 → 预览/清理 → 复检 |
+| `restore` | 从备份清单恢复 |
+| `safemode prepare/run/cancel` | 安全模式一次性编排 |
+| `immunize extract-cert/apply/rollback` | 可逆策略防护 |
+| `watch events/live` | 变更溯源与实时监控 |
+| `rules` | 查看已加载规则包 |
+
+**终端体验**
 
 - **颜色自适应**：自动检测 TTY 并遵循 `NO_COLOR`；可用 `--color always|never|auto` 强制控制。
 - **清晰分组**：扫描结果按产品分组并带序号 `#01`，清理计划按安全阶段展示，避免宽表格在中文终端下错位。
 - **安全默认**：`remove` 默认 Dry-Run，输出到 `uproot-remove-dryrun.json`，不会覆盖真实清理报告；只有加 `--confirm` 才会备份并修改系统。
 - **下一步提示**：每个命令结束都会给出可直接复制执行的下一步命令；出错时给出中文原因链和修复建议。
 
-## 下载与安装
+## 图形界面
 
-推荐从 [GitHub Releases](https://github.com/saltwinter20/Uproot/releases) 下载自动构建的产物：
+桌面端提供现代中文界面：
 
-- `Uproot_x.y.z_x64-setup.exe`：桌面安装包（内含 `uproot-cli.exe` sidecar）
-- `uproot-cli.exe`：独立命令行工具
-- `SHA256SUMS.txt`：文件校验值
-
-> 目前发布产物未做代码签名，Windows SmartScreen 可能提示“未知发布者”；请核对 `SHA256SUMS.txt`，或自行从源码构建。
+- **目标分析**：支持将桌面快捷方式 / `.url` / `.exe` / 文件夹直接拖入拖拽区（Tauri 客户端），或粘贴路径；展示目标识别卡片、疑似本地源头、同发布者候选、三档清理方案、Dry-Run 预览、正式清理与策略防护预览/应用。
+- **扫描与清理**：按产品分组展示证据链，支持勾选、预览与正式清理。
+- **重启复检**：对比上次清理报告与实时扫描，区分已清除 / 仍然存在 / 新出现 / 受保护保留。
+- **安全模式**：生成一次性安全模式阶段任务与恢复保障。
+- **策略防护**：AppLocker / WDAC XML 预览、应用与一键回滚。
+- **变更溯源**：日志检索与实时监听桌面快捷方式创建。
+- 浏览器预览模式自动使用内置模拟数据，提供“使用示例：RogueBox 示例软件”一键演示。
 
 ## 本地开发与构建
 
@@ -146,14 +217,22 @@ cargo test --workspace
 cargo build --release -p uproot-cli --target x86_64-pc-windows-gnu
 # 产物: target/x86_64-pc-windows-gnu/release/uproot-cli.exe
 
-# 3. 安装并构建/预览 Vue 3 桌面前端
+# 3. 构建 / 预览 Vue 3 桌面前端
 cd apps/desktop
 pnpm install
 pnpm build       # vue-tsc 类型检查 + Vite 生产打包
 pnpm dev         # 浏览器预览模式（自动使用内置模拟数据）
 ```
 
-> **Windows 正式安装包**：推送 `v*` 标签或手动触发 `.github/workflows/release-windows.yml`，GitHub Actions 会在 `windows-latest` Runner 上自动测试、编译 `uproot-cli.exe`、打包 Tauri 2 NSIS 安装包，并在 tag 推送时自动创建 GitHub Release。
+### 发布流程
+
+推送 `v*` 标签或手动触发 `.github/workflows/release-windows.yml`，GitHub Actions 会在 `windows-latest` Runner 上自动：
+
+1. 编译 `uproot-cli.exe` 并放置到 Tauri sidecar 目录；
+2. 运行 `cargo test --workspace`；
+3. 打包 Tauri 2 NSIS 安装包；
+4. 生成 `SHA256SUMS.txt`；
+5. 在 tag 推送时自动创建 GitHub Release。
 
 ```bash
 git tag v0.2.0
@@ -163,8 +242,10 @@ git push origin v0.2.0
 ## Windows 虚拟机实测
 
 请参考：
+
 - [Windows 10/11 虚拟机验收测试矩阵](docs/windows-test-matrix.md)
 - [无害模拟测试脚本](scripts/simulate-360-test.ps1)
+- [安全审查报告：Scanner 与 Windows Adapter](docs/security-review-scanner-windows.md)
 
 ## 免责声明
 
