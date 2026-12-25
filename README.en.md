@@ -197,15 +197,18 @@ Run `uproot-cli.exe` (or `uproot-cli.exe console`, alias `tui`) to enter the per
 
 ## Desktop GUI
 
-The desktop app provides a modern Chinese interface (source and UI labels are Chinese):
+The desktop app is built around a unified **Cleanup Workbench** and supports **Simplified Chinese / English** switching (persisted; the window title follows the selected language):
 
-- **Target analysis**: drag desktop shortcuts / `.url` / `.exe` / folders into the drop zone (Tauri client), or paste a path; shows identity card, likely local sources, same-publisher candidates, three cleanup strengths, Dry-Run preview, real cleanup, and policy protection preview/apply.
-- **Scan & cleanup**: findings grouped by product with evidence chains, selection, preview, and execution.
-- **Post-reboot verification**: compares the previous cleanup report with a live scan to distinguish removed / still present / newly appeared / protected kept.
+- **Cleanup Workbench**: merges target analysis and rule-pack scanning with a four-step workflow bar (`Select target / Scan → Select items → Preview & Clean → Verify & Harden`), per-item selection, Conservative / Standard / Thorough presets in target mode, a confirmation modal before real cleanup, and a post-cleanup action bar.
+- **Target analysis**: drag desktop shortcuts / `.url` / `.exe` / folders into the drop zone (Tauri native drag-drop provides full paths), or paste a path; shows target identity, likely local sources, other candidates, and target policy protection preview/apply.
+- **Post-reboot verification**: compares the previous cleanup report with a live scan; target mode automatically reuses the target profile.
 - **Safe Mode**: generates one-shot Safe Mode stage tasks with recovery safeguards.
 - **Policy protection**: AppLocker / WDAC XML preview, apply, and one-click rollback.
-- **Change tracing**: log search and live monitoring of desktop shortcut creation.
-- Browser preview mode uses built-in mock data and includes a one-click "Example: RogueBox sample software" demo.
+- **Change forensics**: log search and live monitoring of desktop shortcut creation.
+- **Session restore**: target analysis, scan report, cleanup plan, cleanup report and verification report are persisted and restored on startup.
+- **Progress & feedback**: persistent busy indicator and inline result panels instead of relying on transient toasts.
+- **Bilingual UI**: switch between Simplified Chinese and English from the sidebar; the CLI supports `--lang auto|zh|en` and the interactive console supports `l` to toggle language live.
+- Browser preview mode uses built-in mock data and includes a one-click "Use demo: RogueBox rogueware" demo.
 
 ## Local Development & Build
 
