@@ -1,7 +1,8 @@
+mod guide;
 mod render;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use debundle_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
 use debundle_core::immunize::{
     apply_immunization, extract_cert, rollback_immunization, ApplyImmunizeOptions,
@@ -15,15 +16,16 @@ use debundle_core::safemode::{cancel_safemode, prepare_safemode_stage, run_safem
 use debundle_core::scanner::scan_system;
 use debundle_core::verifier::verify_after_removal;
 use debundle_core::watch::{inspect_recent_forensics, monitor_live};
-use std::path::PathBuf;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
     name = "debundle-cli",
     version,
     about = "可扩展的 Windows 全家桶/顽固软件根除工具（只读扫描、安全清理备份、安全模式编排、可逆免疫、复活溯源）",
-    long_about = "debundle 是可扩展的 Windows 全家桶 / 顽固软件根除工具，首发内置 360 全系列规则包。\n\n推荐首次使用按顺序执行：\n  1. scan   只读扫描系统，查看证据链与受保护项\n  2. plan   生成带哈希校验的清理计划\n  3. remove 先 Dry-Run 预览，再加 --confirm 正式清理\n  4. verify 重启后复检，确认是否清除彻底或出现复活",
-    after_help = "常用流程:\n  debundle-cli scan --out debundle-scan.json\n  debundle-cli plan --scan debundle-scan.json --all-removable\n  debundle-cli remove --plan debundle-plan.json            # Dry-Run 预览（不修改系统）\n  debundle-cli remove --plan debundle-plan.json --confirm  # 确认后正式清理\n  debundle-cli verify --previous debundle-remove.json\n\n全局选项:\n  --verbose (-v)       显示完整证据链\n  --color <auto|always|never>  控制 ANSI 颜色（默认自动检测，遵循 NO_COLOR）\n  --rules <PATH>       加载自定义 TOML 规则包或目录"
+    long_about = "debundle 是可扩展的 Windows 全家桶 / 顽固软件根除工具，首发内置 360 全系列规则包。\n\n首次使用推荐直接运行 `debundle-cli guide`（或直接运行 debundle-cli）进入交互式引导；\n也可以按以下顺序手动执行：\n  1. scan   只读扫描系统，查看证据链与受保护项\n  2. plan   生成带哈希校验的清理计划（支持 --all-removable 或 --ids 1,3,8）\n  3. remove 先 Dry-Run 预览，再加 --confirm 正式清理\n  4. verify 重启后复检，确认是否清除彻底或出现复活",
+    after_help = "常用流程:\n  debundle-cli guide                                      # 交互式引导（推荐首次使用）\n  debundle-cli scan --out debundle-scan.json\n  debundle-cli plan --scan debundle-scan.json --all-removable\n  debundle-cli remove --plan debundle-plan.json            # Dry-Run 预览（不修改系统）\n  debundle-cli remove --plan debundle-plan.json --confirm  # 确认后正式清理\n  debundle-cli verify --previous debundle-remove.json\n\n全局选项:\n  --verbose (-v)       显示完整证据链\n  --color <auto|always|never>  控制 ANSI 颜色（默认自动检测，遵循 NO_COLOR）\n  --rules <PATH>       加载自定义 TOML 规则包或目录"
 )]
 struct Cli {
     /// 额外的自定义 TOML 规则文件或目录路径
@@ -39,7 +41,7 @@ struct Cli {
     verbose: bool,
 
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -94,6 +96,8 @@ impl From<ModeArg> for ImmunizationMode {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 交互式引导：扫描 → 选择 → 生成计划 → 预览 → 确认清理
+    Guide,
     /// 查看已加载的规则包
     Rules,
     /// 第 1 步：只读扫描系统并生成证据链报告（不修改系统）
@@ -111,7 +115,7 @@ enum Commands {
         /// 选择所有可删除项（跳过受保护项与低于阈值项）
         #[arg(long, conflicts_with = "ids")]
         all_removable: bool,
-        /// 指定要删除的编号（逗号分隔）
+        /// 指定要删除的编号或序号（逗号分隔，如 1,3,8 或 qihoo-360-0008）
         #[arg(long, value_delimiter = ',')]
         ids: Vec<String>,
         /// 最低置信度门槛
@@ -130,8 +134,9 @@ enum Commands {
     Remove {
         #[arg(long, default_value = "debundle-plan.json")]
         plan: PathBuf,
-        #[arg(long, default_value = "debundle-remove.json")]
-        out: PathBuf,
+        /// 输出执行报告路径（默认真实清理为 debundle-remove.json，Dry-Run 为 debundle-remove-dryrun.json）
+        #[arg(long)]
+        out: Option<PathBuf>,
         #[arg(long, default_value = "./debundle-backups")]
         backup_dir: PathBuf,
         /// 显式确认执行真实删除
@@ -140,8 +145,9 @@ enum Commands {
     },
     /// 从备份清单恢复已备份项（需要 --confirm）
     Restore {
+        /// 备份清单路径（省略时自动查找 ./debundle-backups 下最新的 manifest.json）
         #[arg(long)]
-        manifest: PathBuf,
+        manifest: Option<PathBuf>,
         #[arg(long)]
         confirm: bool,
     },
@@ -268,7 +274,25 @@ fn run(cli: Cli) -> Result<()> {
     let packs = load_rule_packs(&cli.rules)?;
     let adapter = default_adapter();
 
-    match cli.command {
+    let command = match cli.command {
+        Some(command) => command,
+        None => {
+            // Bare invocation: start the guided flow in an interactive terminal,
+            // otherwise print help for pipes/CI/scripts.
+            if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+                return guide::run(adapter.as_ref(), &packs, verbose);
+            }
+            let mut cmd = Cli::command();
+            cmd.print_help()?;
+            println!();
+            return Ok(());
+        }
+    };
+
+    match command {
+        Commands::Guide => {
+            guide::run(adapter.as_ref(), &packs, verbose)?;
+        }
         Commands::Rules => {
             render::rules(&packs);
         }
@@ -276,7 +300,7 @@ fn run(cli: Cli) -> Result<()> {
             render::progress("正在执行只读扫描（可能需要几十秒，期间不会修改系统）...");
             let report = scan_system(adapter.as_ref(), &packs)?;
             write_json(&out, &report)?;
-            render::scan_report(&report, &out, verbose);
+            render::scan_report(&report, &out, verbose, true);
         }
         Commands::Plan {
             scan,
@@ -290,6 +314,11 @@ fn run(cli: Cli) -> Result<()> {
         } => {
             render::progress("正在校验扫描报告并生成清理计划...");
             let report: ScanReport = read_json(&scan)?;
+            let ids = if ids.is_empty() {
+                ids
+            } else {
+                resolve_ids(&report, ids)?
+            };
             let plan = build_plan(
                 &report,
                 &PlanOptions {
@@ -302,7 +331,7 @@ fn run(cli: Cli) -> Result<()> {
                 },
             )?;
             write_json(&out, &plan)?;
-            render::plan(&plan, &out);
+            render::plan(&plan, &out, true);
         }
         Commands::Remove {
             plan,
@@ -310,6 +339,13 @@ fn run(cli: Cli) -> Result<()> {
             backup_dir,
             confirm,
         } => {
+            let out = out.unwrap_or_else(|| {
+                PathBuf::from(if confirm {
+                    "debundle-remove.json"
+                } else {
+                    "debundle-remove-dryrun.json"
+                })
+            });
             let loaded_plan: CleanupPlan = read_json(&plan)?;
             if confirm {
                 render::progress("正在执行清理（自动备份并尝试创建系统还原点）...");
@@ -325,11 +361,21 @@ fn run(cli: Cli) -> Result<()> {
                 },
             )?;
             write_json(&out, &report)?;
-            render::remove_report(&report, Some(&out), Some(&plan), "清理执行结果");
+            render::remove_report(&report, Some(&out), Some(&plan), "清理执行结果", true);
         }
         Commands::Restore { manifest, confirm } => {
+            let (manifest, auto_found) = match manifest {
+                Some(p) => (p, false),
+                None => (find_latest_manifest()?, true),
+            };
             if !confirm {
                 render::header("恢复备份", Some("DRY-RUN · 未修改系统"));
+                if auto_found {
+                    render::info(&format!(
+                        "未指定 --manifest，使用最新备份清单: {}",
+                        manifest.display()
+                    ));
+                }
                 render::info("未传入 --confirm，不会修改系统。");
                 render::info("确认从备份清单恢复请执行:");
                 render::hint_command(&format!(
@@ -342,6 +388,12 @@ fn run(cli: Cli) -> Result<()> {
             render::progress("正在从备份清单恢复...");
             let n = restore_from_manifest(adapter.as_ref(), &manifest)?;
             render::header("恢复备份", None);
+            if auto_found {
+                render::info(&format!(
+                    "未指定 --manifest，使用最新备份清单: {}",
+                    manifest.display()
+                ));
+            }
             render::success(&format!("已尝试从备份清单恢复 {n} 项。"));
         }
         Commands::Verify { previous, out } => {
@@ -387,7 +439,7 @@ fn run(cli: Cli) -> Result<()> {
                 render::progress("正在安全模式阶段执行清理并恢复普通启动标志...");
                 let report =
                     run_safemode_stage(adapter.as_ref(), &stage, &backup_dir, !confirm)?;
-                render::remove_report(&report, None, None, "安全模式清理结果");
+                render::remove_report(&report, None, None, "安全模式清理结果", true);
             }
             SafemodeCmd::Cancel => {
                 cancel_safemode(adapter.as_ref())?;
@@ -492,4 +544,72 @@ fn run(cli: Cli) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn resolve_ids(report: &ScanReport, raw_ids: Vec<String>) -> Result<Vec<String>> {
+    let total = report.findings.len();
+    let mut resolved: Vec<String> = Vec::new();
+    for raw in raw_ids {
+        let tok = raw.trim().trim_start_matches('#');
+        if tok.is_empty() {
+            continue;
+        }
+        let id = if let Some(f) = report.findings.iter().find(|f| f.id.eq_ignore_ascii_case(tok)) {
+            f.id.clone()
+        } else if let Ok(n) = tok.parse::<usize>() {
+            if n >= 1 && n <= total {
+                report.findings[n - 1].id.clone()
+            } else {
+                anyhow::bail!(
+                    "编号 {n} 超出范围（可用序号 1..={total}，或完整编号如 qihoo-360-0008）"
+                );
+            }
+        } else {
+            anyhow::bail!(
+                "找不到编号: {tok}（可用序号 1..={total}，或完整编号如 qihoo-360-0008）"
+            );
+        };
+        if !resolved.contains(&id) {
+            resolved.push(id);
+        }
+    }
+    if resolved.is_empty() {
+        anyhow::bail!(
+            "未选择任何项目。请在 plan 中使用 --all-removable 或 --ids 1,3,8；交互式可选择 guide。"
+        );
+    }
+    Ok(resolved)
+}
+
+fn find_latest_manifest() -> Result<PathBuf> {
+    fn collect(dir: &Path, found: &mut Vec<(std::time::SystemTime, PathBuf)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect(&path, found);
+            } else if path.file_name().and_then(|n| n.to_str()) == Some("manifest.json") {
+                let modified = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                found.push((modified, path));
+            }
+        }
+    }
+
+    let root = Path::new("./debundle-backups");
+    if !root.exists() {
+        anyhow::bail!("未找到备份目录 ./debundle-backups；请用 --manifest 指定备份清单路径");
+    }
+    let mut found = Vec::new();
+    collect(root, &mut found);
+    found.sort_by_key(|(modified, _)| *modified);
+    found.pop().map(|(_, path)| path).ok_or_else(|| {
+        anyhow::anyhow!(
+            "在 ./debundle-backups 下未找到 manifest.json；请用 --manifest 指定路径"
+        )
+    })
 }

@@ -168,6 +168,51 @@ pub fn info(msg: &str) {
     out!("  {DIM}·{DIM:#} {msg}");
 }
 
+pub fn guide_removable_item(idx: usize, kind: &str, display_name: &str) {
+    out!(
+        "    {DIM}#{idx:02}{DIM:#}  {}  {TITLE}{}{TITLE:#}",
+        paint(DIM, kind),
+        truncate_middle(display_name, term_width().saturating_sub(30))
+    );
+}
+
+pub fn warn(msg: &str) {
+    out!("  {YELLOW_BOLD}⚠{YELLOW_BOLD:#} {msg}");
+}
+
+pub fn guide_welcome() {
+    out!();
+    out!("{BRAND}◆{BRAND:#} {TITLE}debundle 交互式引导{TITLE:#}  {DIM}· 扫描 → 选择 → 计划 → 预览 → 清理{DIM:#}");
+    out!("  {DIM}清理前会先展示 Dry-Run 预览并要求确认；浏览器个人资料默认受保护，全程可 Ctrl+C 取消。{DIM:#}");
+}
+
+pub fn step(index: u8, total: u8, title: &str) {
+    out!();
+    out!("{BRAND}── 步骤 {index}/{total} · {TITLE}{title}{TITLE:#} ──{BRAND:#}");
+}
+
+/// Print a styled prompt and read one line from stdin.
+pub fn ask(text: &str) -> anyhow::Result<String> {
+    use std::io::Write as _;
+    {
+        let mut stream = anstream::stdout();
+        write!(stream, "{BRAND}?{BRAND:#} {TITLE}{text}{TITLE:#} ")?;
+        stream.flush()?;
+    }
+    let mut line = String::new();
+    let n = std::io::stdin().read_line(&mut line)?;
+    if !std::io::stdin().is_terminal() {
+        // Piped/scripted stdin is not echoed; finish the prompt line ourselves.
+        anstream::println!();
+    }
+    if n == 0 {
+        anyhow::bail!(
+            "输入结束（EOF），无法继续交互流程；可改用 scan / plan / remove 等子命令。"
+        );
+    }
+    Ok(line.trim().to_string())
+}
+
 pub fn hint_command(cmd: &str) {
     out!("       {}", paint(DIM, cmd));
 }
@@ -201,8 +246,10 @@ fn error_hint(msg: &str) -> Option<&'static str> {
         Some("运行 `rules` 子命令查看当前可用的规则包 ID。")
     } else if msg.contains("管理员权限") {
         Some("请以管理员身份打开终端后重试（Windows 上右键“以管理员身份运行”）。")
-    } else if msg.contains("引导模式需要交互终端") {
-        Some("请在终端中直接运行，或改用 scan → plan → remove → verify 子命令。")
+    } else if msg.contains("拒绝选择受保护项目") {
+        Some("受保护项不会被删除（浏览器个人资料默认保留）；请从 --ids 中去掉该项。")
+    } else if msg.contains("无法继续交互流程") {
+        Some("请在交互终端中运行 guide，或改用 scan → plan → remove → verify 子命令。")
     } else if msg.contains("os error 2") || msg.contains("No such file") || msg.contains("not found") {
         Some("找不到输入文件。请确认前置步骤已执行，并检查 --scan / --plan / --previous 等路径。")
     } else {
@@ -273,7 +320,7 @@ fn group_findings<'a>(
     groups
 }
 
-pub fn scan_report(report: &ScanReport, out_path: &Path, verbose: bool) {
+pub fn scan_report(report: &ScanReport, out_path: &Path, verbose: bool, show_next_steps: bool) {
     let total = report.findings.len();
     let removable = report.findings.iter().filter(|f| f.removable).count();
     let protected = total.saturating_sub(removable);
@@ -400,34 +447,36 @@ pub fn scan_report(report: &ScanReport, out_path: &Path, verbose: bool) {
 
     saved(out_path);
 
-    let bin = bin_name();
-    out!();
-    out!("  {BRAND}下一步{BRAND:#}");
-    out!(
-        "    {DIM}1.{DIM:#} 生成清理计划  {DIM}· 全部可清理项{DIM:#}\n       {}",
-        paint(
-            DIM,
-            &format!(
-                "{bin} plan --scan {} --all-removable",
-                path_arg(out_path)
-            )
-        )
-    );
-    if removable > 0 {
+    if show_next_steps {
+        let bin = bin_name();
+        out!();
+        out!("  {BRAND}下一步{BRAND:#}");
         out!(
-            "    {DIM}2.{DIM:#} 仅清理指定项  {DIM}· 按上方序号或完整编号{DIM:#}\n       {}",
+            "    {DIM}1.{DIM:#} 生成清理计划  {DIM}· 全部可清理项{DIM:#}\n       {}",
             paint(
                 DIM,
-                &format!("{bin} plan --scan {} --ids 1,3,8", path_arg(out_path))
+                &format!(
+                    "{bin} plan --scan {} --all-removable",
+                    path_arg(out_path)
+                )
             )
         );
-    }
-    out!(
-        "    {DIM}或直接交互式引导:{DIM:#} {}",
-        paint(DIM, &format!("{bin} guide"))
-    );
-    if !verbose {
-        out!("    {DIM}提示: 加 --verbose 可查看每一项的完整证据链{DIM:#}");
+        if removable > 0 {
+            out!(
+                "    {DIM}2.{DIM:#} 仅清理指定项  {DIM}· 按上方序号或完整编号{DIM:#}\n       {}",
+                paint(
+                    DIM,
+                    &format!("{bin} plan --scan {} --ids 1,3,8", path_arg(out_path))
+                )
+            );
+        }
+        out!(
+            "    {DIM}或直接交互式引导:{DIM:#} {}",
+            paint(DIM, &format!("{bin} guide"))
+        );
+        if !verbose {
+            out!("    {DIM}提示: 加 --verbose 可查看每一项的完整证据链{DIM:#}");
+        }
     }
 }
 
@@ -435,7 +484,7 @@ pub fn scan_report(report: &ScanReport, out_path: &Path, verbose: bool) {
 // Plan
 // ---------------------------------------------------------------------------
 
-pub fn plan(plan: &CleanupPlan, plan_path: &Path) {
+pub fn plan(plan: &CleanupPlan, plan_path: &Path, show_next_steps: bool) {
     header("清理计划", Some(&format!("共 {} 项", plan.items.len())));
     out!("  {DIM}计划 ID{DIM:#} {}", plan.plan_id);
     out!(
@@ -466,20 +515,23 @@ pub fn plan(plan: &CleanupPlan, plan_path: &Path) {
         );
     }
 
+    out!();
     saved(plan_path);
 
-    let bin = bin_name();
-    let plan_arg = path_arg(plan_path);
-    out!();
-    out!("  {BRAND}下一步{BRAND:#}");
-    out!(
-        "    {DIM}1.{DIM:#} 先预览清理（不会修改系统）\n       {}",
-        paint(DIM, &format!("{bin} remove --plan {plan_arg}"))
-    );
-    out!(
-        "    {DIM}2.{DIM:#} 确认无误后正式清理（自动备份 + 创建还原点）\n       {}",
-        paint(DIM, &format!("{bin} remove --plan {plan_arg} --confirm"))
-    );
+    if show_next_steps {
+        let bin = bin_name();
+        let plan_arg = path_arg(plan_path);
+        out!();
+        out!("  {BRAND}下一步{BRAND:#}");
+        out!(
+            "    {DIM}1.{DIM:#} 先预览清理（不会修改系统）\n       {}",
+            paint(DIM, &format!("{bin} remove --plan {plan_arg}"))
+        );
+        out!(
+            "    {DIM}2.{DIM:#} 确认无误后正式清理（自动备份 + 创建还原点）\n       {}",
+            paint(DIM, &format!("{bin} remove --plan {plan_arg} --confirm"))
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -491,6 +543,7 @@ pub fn remove_report(
     report_path: Option<&Path>,
     plan_path: Option<&Path>,
     title: &str,
+    show_next_steps: bool,
 ) {
     let tag = if report.dry_run {
         Some("DRY-RUN · 未修改系统")
@@ -593,6 +646,9 @@ pub fn remove_report(
         saved(p);
     }
 
+    if !show_next_steps {
+        return;
+    }
     let bin = bin_name();
     if report.dry_run {
         let plan_cmd = plan_path
@@ -764,6 +820,30 @@ pub fn forensic_events(events: &[ForensicEvent], out_path: Option<&Path>) {
 // Rules
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_width_counts_cjk_as_two_cells() {
+        assert_eq!(display_width("abc"), 3);
+        assert_eq!(display_width("360安全"), 7);
+        assert_eq!(display_width("→"), 1);
+    }
+
+    #[test]
+    fn truncate_middle_keeps_width_budget() {
+        let long = r"C:\Users\Alice\AppData\Roaming\360se6\Application\components\sesvc\sesvc.exe";
+        for max in [8usize, 16, 32, 48] {
+            let out = truncate_middle(long, max);
+            assert!(display_width(&out) <= max, "width {} > {max} for {out}", display_width(&out));
+            assert!(out.contains('…'));
+        }
+        assert_eq!(truncate_middle("short", 10), "short");
+        assert_eq!(truncate_middle("anything", 0), "");
+    }
+}
+
 pub fn rules(packs: &[RulePack]) {
     header("已加载规则包", Some(&format!("{} 个", packs.len())));
     for p in packs {
@@ -794,7 +874,8 @@ pub fn rules(packs: &[RulePack]) {
 pub fn cert_info(info: &CertInfo) {
     header("证书信息", None);
     out!("  {DIM}文件{DIM:#} {}", info.path);
-    let valid = info.status.eq_ignore_ascii_case("valid");
+    let status_lower = info.status.to_ascii_lowercase();
+    let valid = status_lower == "valid" || status_lower == "mockvalid";
     out!(
         "  {DIM}状态{DIM:#} {}",
         if valid {
