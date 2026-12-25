@@ -21,6 +21,109 @@ const en: Record<string, string> = {
   '运行模式': 'Runtime',
   'Tauri 原生': 'Tauri native',
   '浏览器预览': 'Browser preview',
+  '启动状态': 'Boot state',
+  '安全模式中': 'In Safe Mode',
+  '正常启动': 'Normal boot',
+  '未找到 uproot-cli.exe sidecar：普通用户权限下发起清理 / 安全模式 / 策略防护将无法通过 UAC 提权执行。请以管理员身份运行或将 uproot-cli.exe 放在同目录。':
+    'uproot-cli.exe sidecar not found: cleanup / Safe Mode / policy protection cannot elevate via UAC from a standard user session. Run as Administrator or place uproot-cli.exe next to the app.',
+  '关闭': 'Dismiss',
+  '清空': 'Clear',
+  '浏览文件': 'Browse file',
+  '浏览文件夹': 'Browse folder',
+  '从本机选择': 'Pick from this PC',
+  '从本机选择目标': 'Pick target from this PC',
+  '搜索名称、路径、发布者或进程名…': 'Search name, path, publisher or process…',
+  '桌面快捷方式': 'Desktop shortcuts',
+  '已安装程序列表': 'Installed apps',
+  '运行中进程列表': 'Running processes',
+  '未找到匹配项。': 'No matching items found.',
+  '正在读取本机快捷方式、已安装程序与进程列表…': 'Loading local shortcuts, installed apps and processes…',
+  '已填入证书样本路径，可点击「提取指纹」。': 'Certificate sample path filled. Click “Extract” to read its thumbprint.',
+  '浏览器预览模式暂不支持系统文件选择框，请拖入文件或使用「从本机选择」。':
+    'Browser preview does not support native file dialogs. Drop a file or use “Pick from this PC”.',
+  '当前目标路径已清空': 'Target path cleared',
+  '已分析目标：{name}（关联 {count} 项，已按{strength}方案预设勾选）':
+    'Target analyzed: {name} ({count} traces, {strength} plan preselected)',
+  '扫描提示（{count} 条）': 'Scan warnings ({count})',
+  '复检提示（{count} 条）': 'Verification warnings ({count})',
+  '建议先重启电脑再进行复检，以确认驱动、服务或安装目录是否彻底清除。':
+    'A reboot is recommended before verifying to confirm drivers, services and directories are completely cleared.',
+  '存在被锁定或被拦截的项目，建议前往「安全模式」编排一次性清理。':
+    'Some items were locked or blocked; stage a one-shot cleanup in Safe Mode.',
+  '需管理员': 'Admin required',
+  '将调用原卸载器': 'Will run uninstaller',
+  '卸载命令': 'Uninstall command',
+  '将按以下阶段顺序执行（先停止触发器/服务，再清理文件与注册表；执行前自动备份）':
+    'Items will run in phase order (triggers/services first, then files & registry; backed up before removal)',
+  '预览已过期：设置已更改，请重新生成预览后再应用。':
+    'Preview is outdated: settings changed. Regenerate preview before applying.',
+  '请选择规则包': 'Select rule pack',
+  '回滚策略防护': 'Roll back policy',
+  '确认写入一次性安全模式启动项？': 'Arm one-shot Safe Mode boot entry?',
+  '将把 {count} 个待处理锁定项暂存，并修改 Windows 启动配置（BCD），下次重启后将自动进入最小安全模式执行清理并恢复正常启动。':
+    '{count} locked item(s) will be staged and Windows boot configuration (BCD) will be modified so the next reboot runs minimal Safe Mode cleanup and restores normal boot.',
+  '修改 BCD 启动项需要管理员权限（Windows 下通过 UAC 调用 uproot-cli.exe）':
+    'Modifying BCD boot settings requires administrator rights (invokes uproot-cli.exe via UAC on Windows)',
+  '如需取消，可随时在本页面点击「取消安全模式恢复正常启动」':
+    'You can cancel anytime by clicking “Cancel Safe Mode / restore boot” on this page',
+  '确认写入 safeboot': 'Arm safeboot',
+  '确认取消安全模式？': 'Cancel Safe Mode?',
+  '将清除一次性 safeboot 启动标志，恢复下次重启进入正常桌面。':
+    'This clears the one-shot safeboot flag so the next reboot enters normal Windows.',
+  '确认恢复正常启动': 'Restore normal boot',
+  '确认应用策略防护？': 'Apply policy protection?',
+  '即将把 {mode} 模式策略写入系统（规则源：{target}）。':
+    'This will apply {mode} mode policy to the system (source: {target}).',
+  '策略模块：{modules}': 'Modules: {modules}',
+  '将同时把 {count} 个证书指纹加入不受信任发布者黑名单（可能影响同发布者软件）':
+    'Will also add {count} certificate thumbprint(s) to Untrusted Publishers (may affect other software from the same publisher)',
+  'Enforce 强制模式会直接阻止匹配的程序启动，建议先用 Audit 模式验证无误再启用。':
+    'Enforce mode blocks matching programs from launching. Validate in Audit mode first.',
+  '确认应用': 'Apply now',
+  '确认回滚策略防护？': 'Roll back policy protection?',
+  '将撤销已应用的 AppLocker / WDAC 策略与证书黑名单。':
+    'This removes applied AppLocker / WDAC policies and certificate blocks.',
+  '状态文件：{path}': 'State file: {path}',
+  '请至少勾选 AppLocker 或 WDAC 其中一个策略模块，或填写证书指纹。':
+    'Select at least one policy module (AppLocker or WDAC) or provide a certificate thumbprint.',
+  '未启用': 'Not enabled',
+  '审计 (Audit)': 'Audit',
+  '强制 (Enforce)': 'Enforce',
+  '策略状态文件:': 'State file:',
+  '已清除': 'Removed',
+  '仍然存在': 'Still present',
+  '新出现/复活': 'Newly appeared / revived',
+  '未核验': 'Unverified',
+  '更新计划任务': 'Update task',
+  'WMI 复活订阅': 'WMI resurrection subscription',
+  '缓存安装包/源头': 'Cached installer / source',
+  '同发布者软件': 'Same-publisher app',
+  '快捷方式写入源': 'Shortcut dropper',
+  '更新服务': 'Update service',
+  '目标详情': 'Target details',
+  '当前目标': 'Current target',
+  '已包含在当前预览中的阻断指纹：{count} 个': 'Blocked thumbprints in this preview: {count}',
+  '当前存在已启用的策略防护': 'Policy protection is currently active',
+  '无法确定策略状态文件路径，请先应用策略或检查 ProgramData\\uproot\\immunize。':
+    'Cannot determine policy state file path. Apply a policy first or inspect ProgramData\\uproot\\immunize.',
+  '阶段 {phase}': 'Phase {phase}',
+  '搜索名称、路径或类型…': 'Search name, path or kind…',
+  '仅看高置信': 'High confidence',
+  '仅看已勾选': 'Selected only',
+  '清除筛选': 'Clear filters',
+  '显示 {shown} / {total} 项': 'Showing {shown} / {total}',
+  '没有符合当前搜索或筛选条件的条目。': 'No items match the current search or filter.',
+  '全选本组': 'Select group',
+  '清空本组': 'Clear group',
+  '重试失败项 ({count})': 'Retry failed ({count})',
+  '已重新勾选 {count} 个失败项并生成重试预览，确认无误后可执行清理。':
+    'Reselected {count} failed item(s) and generated a retry preview. Confirm to run cleanup.',
+  '未能在当前扫描结果中找到对应失败项，请重新扫描后再试。':
+    'Could not locate the failed items in the current scan report. Please scan again.',
+  '存在 {count} 个失败项，可直接一键生成重试预览。':
+    '{count} item(s) failed; you can generate a retry preview in one click.',
+  '策略防护已应用 · 模式 {mode} · AppLocker: {applocker} · WDAC: {wdac}':
+    'Policy protection applied · Mode {mode} · AppLocker: {applocker} · WDAC: {wdac}',
   '切换浅色': 'Light mode',
   '切换深色': 'Dark mode',
   '界面语言': 'Language',

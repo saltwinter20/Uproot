@@ -6,13 +6,16 @@ import type {
   ForensicEvent,
   ImmunizationPreview,
   ImmunizationState,
+  ImmunizationStateInfo,
   LastSession,
   RemoveReport,
   RulePackSummary,
   ScanReport,
   SystemStatus,
   TargetAnalysis,
+  TargetCandidateList,
   TargetProfile,
+  TargetSeed,
   VerifyReport,
 } from '@/types/uproot'
 
@@ -50,6 +53,107 @@ export async function loadLastSession(): Promise<LastSession> {
     remove: s.remove ?? null,
     verify: s.verify ?? null,
   }
+}
+
+export async function clearSession(): Promise<void> {
+  if (isTauri()) {
+    return invoke<void>('clear_session_cmd')
+  }
+  try {
+    localStorage.removeItem(DEMO_SESSION_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+export async function loadImmunizationState(): Promise<ImmunizationStateInfo | null> {
+  if (isTauri()) {
+    return invoke<ImmunizationStateInfo | null>('load_immunization_state')
+  }
+  return null
+}
+
+export async function pickPath(
+  kind: 'file' | 'folder',
+  title?: string,
+  filter?: string,
+): Promise<string | null> {
+  if (isTauri()) {
+    return invoke<string | null>('pick_path', { kind, title: title ?? null, filter: filter ?? null })
+  }
+  return null
+}
+
+export async function listTargetCandidates(): Promise<TargetCandidateList> {
+  if (isTauri()) {
+    return invoke<TargetCandidateList>('list_target_candidates')
+  }
+  return {
+    shortcuts: [
+      {
+        path: 'C:\\Users\\Alice\\Desktop\\RogueBox 工具箱.lnk',
+        target_path: 'C:\\Users\\Alice\\AppData\\Local\\RogueBox\\RogueBox.exe',
+        arguments: null,
+        icon_location: null,
+        signer: null,
+        created_at: null,
+        is_public_desktop: false,
+      },
+      {
+        path: 'C:\\Users\\Public\\Desktop\\RogueBox 导航.url',
+        target_path: 'https://ads.roguebox.example/?src=promo',
+        arguments: null,
+        icon_location: null,
+        signer: null,
+        created_at: null,
+        is_public_desktop: true,
+      },
+    ],
+    installed_apps: [
+      {
+        display_name: 'RogueBox 工具箱 2.3.1',
+        display_version: '2.3.1',
+        publisher: 'RogueBox Software Ltd.',
+        install_location: 'C:\\Users\\Alice\\AppData\\Local\\RogueBox',
+        uninstall_string: '"C:\\Users\\Alice\\AppData\\Local\\RogueBox\\uninst.exe"',
+        registry_key: 'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RogueBox',
+        install_date: '2026-12-01',
+      },
+      {
+        display_name: 'RogueBox Notes',
+        display_version: '1.0.4',
+        publisher: 'RogueBox Software Ltd.',
+        install_location: 'C:\\Program Files\\RogueBox Notes',
+        uninstall_string: null,
+        registry_key: 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RogueBoxNotes',
+        install_date: '2026-11-18',
+      },
+    ],
+    processes: [
+      {
+        pid: 9001,
+        parent_pid: 3340,
+        name: 'RogueBox.exe',
+        executable_path: 'C:\\Users\\Alice\\AppData\\Local\\RogueBox\\RogueBox.exe',
+        command_line: '"C:\\Users\\Alice\\AppData\\Local\\RogueBox\\RogueBox.exe" --tray',
+        signer: null,
+      },
+    ],
+    warnings: [],
+  }
+}
+
+export async function analyzeTargetSeed(seed: TargetSeed): Promise<TargetAnalysis> {
+  if (isTauri()) {
+    return invoke<TargetAnalysis>('analyze_target_seed_cmd', { seed })
+  }
+  const demoPath =
+    seed.kind === 'shortcut' || seed.kind === 'path'
+      ? seed.path
+      : seed.kind === 'installed_app'
+        ? seed.install_location || seed.display_name
+        : seed.executable_path || seed.name
+  return analyzeTarget(demoPath)
 }
 
 export async function getSystemStatus(): Promise<SystemStatus> {
@@ -490,6 +594,7 @@ export async function previewTargetImmunization(
   mode: 'audit' | 'enforce',
   applocker: boolean,
   wdac: boolean,
+  blockCert = false,
 ): Promise<ImmunizationPreview> {
   if (isTauri()) {
     return invoke<ImmunizationPreview>('preview_target_immunization', {
@@ -497,6 +602,7 @@ export async function previewTargetImmunization(
       mode,
       applocker,
       wdac,
+      blockCert,
     })
   }
   const enforcement = mode === 'audit' ? 'AuditOnly' : 'Enabled'
@@ -508,7 +614,7 @@ export async function previewTargetImmunization(
     wdac_xml: wdac
       ? `<SiPolicy PolicyType="Supplemental Policy">\n  <!-- ${mode === 'audit' ? 'Audit Mode' : 'Enforce Mode'} -->\n</SiPolicy>`
       : null,
-    thumbprints: profile.signer_thumbprint ? [profile.signer_thumbprint] : [],
+    thumbprints: blockCert && profile.signer_thumbprint ? [profile.signer_thumbprint] : [],
     applied: false,
     state_path: null,
   }
@@ -520,9 +626,9 @@ export async function applyTargetImmunization(
   applocker: boolean,
   wdac: boolean,
   blockThumbprints: string[],
-): Promise<ImmunizationState> {
+): Promise<ImmunizationStateInfo> {
   if (isTauri()) {
-    return invoke<ImmunizationState>('apply_target_immunization_cmd', {
+    return invoke<ImmunizationStateInfo>('apply_target_immunization_cmd', {
       profile,
       mode,
       applocker,
@@ -532,16 +638,19 @@ export async function applyTargetImmunization(
   }
   const slug = profile.display_name.replace(/[^A-Za-z0-9._-]+/g, '_')
   return {
-    state_id: 'demo-target-imm-state',
-    created_at: new Date().toISOString(),
-    mode,
-    blocked_thumbprints: blockThumbprints,
-    applocker_xml_path: applocker ? `C:\\ProgramData\\uproot\\immunize\\applocker-target-${slug}.xml` : null,
-    applocker_applied: applocker,
-    wdac_xml_path: wdac ? `C:\\ProgramData\\uproot\\immunize\\wdac-target-${slug}.xml` : null,
-    wdac_applied: wdac,
-    rule_pack_id: `target-${slug}`,
-    active: true,
+    state: {
+      state_id: 'demo-target-imm-state',
+      created_at: new Date().toISOString(),
+      mode,
+      blocked_thumbprints: blockThumbprints,
+      applocker_xml_path: applocker ? `C:\\ProgramData\\uproot\\immunize\\applocker-target-${slug}.xml` : null,
+      applocker_applied: applocker,
+      wdac_xml_path: wdac ? `C:\\ProgramData\\uproot\\immunize\\wdac-target-${slug}.xml` : null,
+      wdac_applied: wdac,
+      rule_pack_id: `target-${slug}`,
+      active: true,
+    },
+    state_path: 'C:\\ProgramData\\uproot\\immunize\\immunization-state.json',
   }
 }
 
@@ -573,9 +682,9 @@ export async function applyImmunization(
   applocker: boolean,
   wdac: boolean,
   thumbprints: string[],
-): Promise<ImmunizationState> {
+): Promise<ImmunizationStateInfo> {
   if (isTauri()) {
-    return invoke<ImmunizationState>('apply_immunization_cmd', {
+    return invoke<ImmunizationStateInfo>('apply_immunization_cmd', {
       rulePackId,
       mode,
       applocker,
@@ -584,16 +693,19 @@ export async function applyImmunization(
     })
   }
   return {
-    state_id: 'demo-imm-state',
-    created_at: new Date().toISOString(),
-    mode,
-    blocked_thumbprints: thumbprints,
-    applocker_xml_path: applocker ? 'C:\\ProgramData\\uproot\\immunize\\applocker-qihoo-360.xml' : null,
-    applocker_applied: applocker,
-    wdac_xml_path: wdac ? 'C:\\ProgramData\\uproot\\immunize\\wdac-qihoo-360.xml' : null,
-    wdac_applied: wdac,
-    rule_pack_id: rulePackId,
-    active: true,
+    state: {
+      state_id: 'demo-imm-state',
+      created_at: new Date().toISOString(),
+      mode,
+      blocked_thumbprints: thumbprints,
+      applocker_xml_path: applocker ? `C:\\ProgramData\\uproot\\immunize\\applocker-${rulePackId}.xml` : null,
+      applocker_applied: applocker,
+      wdac_xml_path: wdac ? `C:\\ProgramData\\uproot\\immunize\\wdac-${rulePackId}.xml` : null,
+      wdac_applied: wdac,
+      rule_pack_id: rulePackId,
+      active: true,
+    },
+    state_path: 'C:\\ProgramData\\uproot\\immunize\\immunization-state.json',
   }
 }
 

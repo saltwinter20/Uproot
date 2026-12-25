@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Activity,
   AlertTriangle,
@@ -8,7 +8,9 @@ import {
   ChevronDown,
   ChevronRight,
   FileSearch,
+  FolderOpen,
   Languages,
+  List,
   Lock,
   Moon,
   RefreshCw,
@@ -18,6 +20,7 @@ import {
   ShieldCheck,
   Sun,
   Trash2,
+  X,
 } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -36,16 +39,21 @@ import {
 } from '@/lib/i18n'
 import {
   analyzeTarget,
+  analyzeTargetSeed,
   applyImmunization,
   applyTargetImmunization,
   buildCleanupPlan,
   cancelSafeMode,
+  clearSession,
   collectForensicEvents,
   executeCleanupPlan,
   extractCertInfo,
   getSystemStatus,
   listRulePacks,
+  listTargetCandidates,
+  loadImmunizationState,
   loadLastSession,
+  pickPath,
   prepareSafeMode,
   previewImmunization,
   previewTargetImmunization,
@@ -57,19 +65,24 @@ import {
 import {
   ARTIFACT_KIND_LABELS,
   PROTECTION_LABELS,
+  SOURCE_KIND_LABELS,
+  VERIFY_STATUS_LABELS,
   type CertInfo,
   type CleanupPlan,
   type Finding,
   type ForensicEvent,
   type ImmunizationPreview,
-  type ImmunizationState,
+  type ImmunizationStateInfo,
   type RemoveReport,
   type RulePackSummary,
   type ScanReport,
   type SystemStatus,
   type TargetAnalysis,
+  type TargetCandidateList,
   type TargetProfile,
+  type TargetSeed,
   type VerifyReport,
+  type VerifyStatus,
 } from '@/types/uproot'
 
 type NavTab = 'scan' | 'verify' | 'safemode' | 'immunize' | 'watch' | 'rules'
@@ -108,25 +121,39 @@ const verifyProfile = ref<TargetProfile | null>(null)
 const selectedIds = ref<Set<string>>(new Set())
 const expandedGroups = ref<Set<string>>(new Set())
 const activeFinding = ref<Finding | null>(null)
+type FindingFilter = 'all' | 'removable' | 'protected' | 'safemode' | 'high' | 'selected'
+const findingsQuery = ref('')
+const findingsFilter = ref<FindingFilter>('all')
 
 // Other pages state
 const forensicEvents = ref<ForensicEvent[]>([])
 const immunizePreview = ref<ImmunizationPreview | null>(null)
+const immPreviewStale = ref(false)
+const immRulePackId = ref('qihoo-360')
 const immMode = ref<'audit' | 'enforce'>('audit')
 const immAppLocker = ref(true)
 const immWdac = ref(true)
 const immThumbprints = ref('')
 const certFilePath = ref('')
 const extractedCert = ref<CertInfo | null>(null)
-const immunizationState = ref<ImmunizationState | null>(null)
+const immunizationStateInfo = ref<ImmunizationStateInfo | null>(null)
+const immunizationState = computed(() => immunizationStateInfo.value?.state ?? null)
 const sinceMinutes = ref(1440)
 const safeModeResult = ref<string | null>(null)
 
 // Target-specific immunization preview
 const targetImmPreview = ref<ImmunizationPreview | null>(null)
-const targetImmState = ref<ImmunizationState | null>(null)
+const targetImmPreviewStale = ref(false)
 const targetImmMode = ref<'audit' | 'enforce'>('audit')
 const targetBlockCert = ref(false)
+
+// Target picker modal
+type PickerTab = 'shortcuts' | 'installed' | 'processes'
+const pickerOpen = ref(false)
+const pickerTab = ref<PickerTab>('shortcuts')
+const pickerQuery = ref('')
+const pickerLoading = ref(false)
+const pickerData = ref<TargetCandidateList | null>(null)
 
 // Cleanup options
 const runUninstallers = ref(true)
@@ -168,6 +195,66 @@ const groupedFindings = computed(() => {
   }))
 })
 
+const hasActiveFindingFilter = computed(
+  () => findingsFilter.value !== 'all' || findingsQuery.value.trim().length > 0,
+)
+
+const filteredFindingsCount = computed(() =>
+  filteredGroupedFindings.value.reduce((sum, g) => sum + g.items.length, 0),
+)
+
+const filteredGroupedFindings = computed(() => {
+  const q = findingsQuery.value.trim().toLowerCase()
+  const filter = findingsFilter.value
+  return groupedFindings.value
+    .map((group) => {
+      const items = group.items.filter((f) => {
+        if (filter === 'removable' && !f.removable) return false
+        if (filter === 'protected' && f.removable) return false
+        if (filter === 'safemode' && !f.likely_needs_safemode) return false
+        if (filter === 'high' && f.confidence !== 'high') return false
+        if (filter === 'selected' && !selectedIds.value.has(f.id)) return false
+        if (!q) return true
+        const kindLabel = t(ARTIFACT_KIND_LABELS[f.kind]).toLowerCase()
+        return (
+          f.display_name.toLowerCase().includes(q) ||
+          f.target.toLowerCase().includes(q) ||
+          f.product_name.toLowerCase().includes(q) ||
+          kindLabel.includes(q)
+        )
+      })
+      const removableItems = items.filter((i) => i.removable)
+      const selectedRemovableCount = removableItems.filter((i) => selectedIds.value.has(i.id)).length
+      return {
+        ...group,
+        items,
+        removableCount: removableItems.length,
+        protectedCount: items.filter((i) => !i.removable).length,
+        safemodeCount: items.filter((i) => i.likely_needs_safemode).length,
+        selectedRemovableCount,
+      }
+    })
+    .filter((group) => group.items.length > 0)
+})
+
+const failedFindings = computed(() => {
+  const report = removeReport.value
+  if (!report) return []
+  const failedIds = new Set(
+    report.outcomes.filter((o) => o.status === 'failed').map((o) => o.finding_id),
+  )
+  if (failedIds.size === 0) return []
+  const lookup = new Map<string, Finding>()
+  for (const f of scanReport.value?.findings ?? []) lookup.set(f.id, f)
+  for (const f of cleanupPlan.value?.items ?? []) lookup.set(f.id, f)
+  const list: Finding[] = []
+  for (const id of failedIds) {
+    const f = lookup.get(id)
+    if (f && f.removable) list.push(f)
+  }
+  return list
+})
+
 const stats = computed(() => {
   const all = scanReport.value?.findings ?? []
   return {
@@ -175,6 +262,7 @@ const stats = computed(() => {
     removable: all.filter((f) => f.removable).length,
     protected: all.filter((f) => !f.removable).length,
     safemode: all.filter((f) => f.likely_needs_safemode).length,
+    high: all.filter((f) => f.confidence === 'high').length,
     selected: selectedIds.value.size,
   }
 })
@@ -275,6 +363,84 @@ const cleanupResultGroups = computed(() => {
     .filter((group) => group.outcomes.length > 0)
 })
 
+const dryRunItemMap = computed(() => {
+  const map = new Map<string, Finding>()
+  for (const item of cleanupPlan.value?.items ?? []) {
+    map.set(item.id, item)
+  }
+  return map
+})
+
+const targetDetailCount = computed(() => {
+  if (!targetAnalysis.value) return 0
+  return (
+    targetAnalysis.value.source_candidates.length +
+    targetAnalysis.value.notes.length +
+    targetAnalysis.value.alternatives.length
+  )
+})
+
+const sidecarMissingOnWindows = computed(
+  () =>
+    status.value?.runtime_mode === 'tauri' &&
+    status.value.os === 'windows' &&
+    !status.value.is_admin &&
+    !status.value.cli_sidecar_path,
+)
+
+const filteredShortcuts = computed(() => {
+  const q = pickerQuery.value.trim().toLowerCase()
+  const list = pickerData.value?.shortcuts ?? []
+  if (!q) return list
+  return list.filter(
+    (s) =>
+      s.path.toLowerCase().includes(q) ||
+      (s.target_path ?? '').toLowerCase().includes(q),
+  )
+})
+
+const filteredInstalledApps = computed(() => {
+  const q = pickerQuery.value.trim().toLowerCase()
+  const list = pickerData.value?.installed_apps ?? []
+  if (!q) return list
+  return list.filter(
+    (a) =>
+      a.display_name.toLowerCase().includes(q) ||
+      (a.publisher ?? '').toLowerCase().includes(q) ||
+      (a.install_location ?? '').toLowerCase().includes(q),
+  )
+})
+
+const filteredProcesses = computed(() => {
+  const q = pickerQuery.value.trim().toLowerCase()
+  const list = pickerData.value?.processes ?? []
+  if (!q) return list
+  return list.filter(
+    (p) =>
+      p.name.toLowerCase().includes(q) ||
+      (p.executable_path ?? '').toLowerCase().includes(q) ||
+      String(p.pid).includes(q),
+  )
+})
+
+function verifyStatusVariant(st: VerifyStatus): 'success' | 'destructive' | 'warning' {
+  if (st === 'removed' || st === 'protected_kept') return 'success'
+  if (st === 'unverified') return 'warning'
+  return 'destructive'
+}
+
+function modeLabel(mode: 'audit' | 'enforce'): string {
+  return mode === 'enforce' ? t('强制 (Enforce)') : t('审计 (Audit)')
+}
+
+function strengthLabel(strength: Strength): string {
+  return t(strength === 'conservative' ? '保守' : strength === 'standard' ? '标准' : '彻底')
+}
+
+function baseName(p: string): string {
+  return p.split(/[\\/]/).pop() || p
+}
+
 // ---------------------------------------------------------------------------
 // Basic helpers
 // ---------------------------------------------------------------------------
@@ -289,6 +455,25 @@ function showToast(msg: string) {
 function toggleDark() {
   isDark.value = !isDark.value
   document.documentElement.classList.toggle('dark', isDark.value)
+  try {
+    localStorage.setItem('uproot-theme', isDark.value ? 'dark' : 'light')
+  } catch {
+    // ignore
+  }
+}
+
+function initTheme() {
+  try {
+    const saved = localStorage.getItem('uproot-theme')
+    if (saved === 'dark' || saved === 'light') {
+      isDark.value = saved === 'dark'
+    } else if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+      isDark.value = true
+    }
+  } catch {
+    // ignore
+  }
+  document.documentElement.classList.toggle('dark', isDark.value)
 }
 
 function toggleGroup(name: string) {
@@ -302,7 +487,7 @@ function invalidatePlanPreview() {
   cleanupPlan.value = null
   dryRunReport.value = null
   targetImmPreview.value = null
-  targetImmState.value = null
+  targetImmPreviewStale.value = false
 }
 
 function toggleFinding(f: Finding, checked: boolean) {
@@ -328,6 +513,53 @@ function clearSelection() {
   if (removeReport.value) return
   selectedIds.value = new Set()
   invalidatePlanPreview()
+}
+
+function toggleFilter(next: FindingFilter) {
+  findingsFilter.value = findingsFilter.value === next ? 'all' : next
+}
+
+function resetFindingFilters() {
+  findingsFilter.value = 'all'
+  findingsQuery.value = ''
+}
+
+function selectGroupItems(productName: string, select: boolean) {
+  if (removeReport.value) return
+  const group = filteredGroupedFindings.value.find((g) => g.productName === productName)
+  if (!group) return
+  const next = new Set(selectedIds.value)
+  for (const item of group.items) {
+    if (!item.removable) continue
+    if (select && item.confidence !== 'low') next.add(item.id)
+    else if (!select) next.delete(item.id)
+  }
+  selectedIds.value = next
+  invalidatePlanPreview()
+}
+
+async function handleRetryFailed() {
+  const targets = failedFindings.value
+  if (targets.length === 0) {
+    errorMsg.value = t('未能在当前扫描结果中找到对应失败项，请重新扫描后再试。')
+    return
+  }
+  removeReport.value = null
+  verifyReport.value = null
+  dryRunReport.value = null
+  cleanupPlan.value = null
+  resetFindingFilters()
+  selectedIds.value = new Set(targets.map((f) => f.id))
+  expandedGroups.value = new Set(targets.map((f) => f.product_name))
+  activeFinding.value = targets[0] ?? null
+  await handleNextStep()
+  if (dryRunReport.value) {
+    showToast(
+      t('已重新勾选 {count} 个失败项并生成重试预览，确认无误后可执行清理。', {
+        count: targets.length,
+      }),
+    )
+  }
 }
 
 function idsForStrength(report: ScanReport, strength: Strength): string[] {
@@ -404,9 +636,10 @@ function targetSeedPath(analysis: TargetAnalysis | null): string {
   return seed?.path || targetPathInput.value
 }
 
-function resetWorkbench(mode: EntryMode) {
+function resetWorkbench(mode: EntryMode, clearPersisted = true) {
   entryMode.value = mode
   targetAnalysis.value = null
+  targetPathInput.value = ''
   scanReport.value = null
   cleanupPlan.value = null
   dryRunReport.value = null
@@ -414,12 +647,45 @@ function resetWorkbench(mode: EntryMode) {
   verifyReport.value = null
   verifyProfile.value = null
   targetImmPreview.value = null
-  targetImmState.value = null
+  targetImmPreviewStale.value = false
   selectedIds.value = new Set()
   expandedGroups.value = new Set()
   activeFinding.value = null
+  findingsQuery.value = ''
+  findingsFilter.value = 'all'
   showTargetDetails.value = false
   sessionRestored.value = false
+  if (clearPersisted) {
+    void clearSession().catch((err) => console.warn('clear session failed', err))
+  }
+}
+
+function applyAnalysisResult(analysis: TargetAnalysis, pathForInput: string) {
+  targetAnalysis.value = analysis
+  entryMode.value = 'target'
+  targetPathInput.value = pathForInput
+  cleanupPlan.value = null
+  dryRunReport.value = null
+  targetImmPreview.value = null
+  targetImmPreviewStale.value = false
+  verifyProfile.value = null
+  scanReport.value = analysis.report
+  removeReport.value = null
+  verifyReport.value = null
+  selectedIds.value = new Set(idsForStrength(analysis.report, targetStrength.value))
+  expandedGroups.value = new Set(groupedFindings.value.map((g) => g.productName))
+  activeFinding.value = analysis.report.findings[0] ?? null
+  findingsQuery.value = ''
+  findingsFilter.value = 'all'
+  showTargetDetails.value = false
+  sessionRestored.value = false
+  showToast(
+    t('已分析目标：{name}（关联 {count} 项，已按{strength}方案预设勾选）', {
+      name: analysis.profile.display_name,
+      count: analysis.report.findings.length,
+      strength: strengthLabel(targetStrength.value),
+    }),
+  )
 }
 
 async function handleAnalyzeTarget(path: string) {
@@ -430,33 +696,106 @@ async function handleAnalyzeTarget(path: string) {
   errorMsg.value = null
   try {
     const analysis = await analyzeTarget(target)
-    targetAnalysis.value = analysis
-    entryMode.value = 'target'
-    targetPathInput.value = target
-    cleanupPlan.value = null
-    dryRunReport.value = null
-    targetImmPreview.value = null
-    targetImmState.value = null
-    verifyProfile.value = null
-    scanReport.value = analysis.report
-    removeReport.value = null
-    verifyReport.value = null
-    selectedIds.value = new Set(idsForStrength(analysis.report, targetStrength.value))
-    expandedGroups.value = new Set(groupedFindings.value.map((g) => g.productName))
-    activeFinding.value = analysis.report.findings[0] ?? null
-    showTargetDetails.value = false
-    sessionRestored.value = false
-    showToast(
-      t('已分析目标：{name}（关联 {count} 项，已按标准方案预设勾选）', {
-        name: analysis.profile.display_name,
-        count: analysis.report.findings.length,
-      }),
-    )
+    applyAnalysisResult(analysis, target)
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
     busy.value = false
     busyText.value = null
+  }
+}
+
+async function handleAnalyzeTargetSeed(seed: TargetSeed, labelPath: string) {
+  pickerOpen.value = false
+  busy.value = true
+  busyText.value = t('正在解析目标并关联系统痕迹（解析快捷方式 → 关联软件 → 查找源头）…')
+  errorMsg.value = null
+  try {
+    const analysis = await analyzeTargetSeed(seed)
+    applyAnalysisResult(analysis, labelPath)
+  } catch (e) {
+    errorMsg.value = String(e)
+  } finally {
+    busy.value = false
+    busyText.value = null
+  }
+}
+
+async function requestAnalyzeTargetSeed(seed: TargetSeed, labelPath: string) {
+  if (removeReport.value || cleanupPlan.value || dryRunReport.value || verifyReport.value) {
+    askConfirm({
+      title: t('开始新的目标分析？'),
+      message: t('分析新目标会清空当前清理方案、预览结果与上次清理结果展示（不会删除任何系统文件）。'),
+      confirmLabel: t('继续分析'),
+      action: async () => {
+        await handleAnalyzeTargetSeed(seed, labelPath)
+      },
+    })
+    return
+  }
+  await handleAnalyzeTargetSeed(seed, labelPath)
+}
+
+async function handleBrowseTarget(kind: 'file' | 'folder') {
+  if (status.value?.runtime_mode !== 'tauri') {
+    showToast(t('浏览器预览模式暂不支持系统文件选择框，请拖入文件或使用「从本机选择」。'))
+    return
+  }
+  try {
+    const filter =
+      kind === 'file'
+        ? 'Target Files (*.lnk;*.url;*.exe;*.msi)|*.lnk;*.url;*.exe;*.msi|All Files (*.*)|*.*'
+        : undefined
+    const selected = await pickPath(
+      kind,
+      kind === 'folder' ? t('浏览文件夹') : t('浏览文件'),
+      filter,
+    )
+    if (selected) {
+      targetPathInput.value = selected
+      await requestAnalyzeTarget(selected)
+    }
+  } catch (e) {
+    errorMsg.value = String(e)
+  }
+}
+
+async function handleBrowseCertFile() {
+  if (status.value?.runtime_mode !== 'tauri') {
+    showToast(t('浏览器预览模式暂不支持系统文件选择框，请拖入文件或使用「从本机选择」。'))
+    return
+  }
+  try {
+    const selected = await pickPath(
+      'file',
+      t('从真实已签名样本提取证书指纹'),
+      'Signed Binaries (*.exe;*.sys;*.dll;*.msi)|*.exe;*.sys;*.dll;*.msi|All Files (*.*)|*.*',
+    )
+    if (selected) {
+      certFilePath.value = selected
+      showToast(t('已填入证书样本路径，可点击「提取指纹」。'))
+    }
+  } catch (e) {
+    errorMsg.value = String(e)
+  }
+}
+
+async function openTargetPicker() {
+  pickerOpen.value = true
+  pickerQuery.value = ''
+  if (pickerData.value) return
+  await refreshTargetPicker()
+}
+
+async function refreshTargetPicker() {
+  pickerLoading.value = true
+  errorMsg.value = null
+  try {
+    pickerData.value = await listTargetCandidates()
+  } catch (e) {
+    errorMsg.value = String(e)
+  } finally {
+    pickerLoading.value = false
   }
 }
 
@@ -492,7 +831,7 @@ async function handleScan() {
     verifyReport.value = null
     verifyProfile.value = null
     targetImmPreview.value = null
-    targetImmState.value = null
+    targetImmPreviewStale.value = false
     selectedIds.value = new Set()
     expandedGroups.value = new Set(groupedFindings.value.map((g) => g.productName))
     activeFinding.value = rep.findings[0] ?? null
@@ -733,7 +1072,9 @@ async function handleTargetImmunizePreview() {
       targetImmMode.value,
       true,
       true,
+      targetBlockCert.value,
     )
+    targetImmPreviewStale.value = false
     showToast(t('已生成目标策略防护预览'))
   } catch (e) {
     errorMsg.value = String(e)
@@ -741,6 +1082,37 @@ async function handleTargetImmunizePreview() {
     busy.value = false
     busyText.value = null
   }
+}
+
+function handleRequestTargetImmunizeApply() {
+  if (!targetAnalysis.value) return
+  if (targetImmPreviewStale.value) {
+    errorMsg.value = t('预览已过期：设置已更改，请重新生成预览后再应用。')
+    return
+  }
+  const bullets = [
+    t('策略模块：{modules}', { modules: 'AppLocker + WDAC' }),
+    t('需要管理员权限时，Windows 客户端会通过 UAC 调用 uproot-cli.exe'),
+  ]
+  if (targetBlockCert.value && targetAnalysis.value.profile.signer_thumbprint) {
+    bullets.push(t('将同时把 {count} 个证书指纹加入不受信任发布者黑名单（可能影响同发布者软件）', { count: 1 }))
+  }
+  if (targetImmMode.value === 'enforce') {
+    bullets.push(t('Enforce 强制模式会直接阻止匹配的程序启动，建议先用 Audit 模式验证无误再启用。'))
+  }
+  askConfirm({
+    title: t('确认应用策略防护？'),
+    message: t('即将把 {mode} 模式策略写入系统（规则源：{target}）。', {
+      mode: modeLabel(targetImmMode.value),
+      target: targetAnalysis.value.profile.display_name,
+    }),
+    bullets,
+    confirmLabel: t('确认应用'),
+    danger: targetImmMode.value === 'enforce' || targetBlockCert.value,
+    action: async () => {
+      await handleTargetImmunizeApply()
+    },
+  })
 }
 
 async function handleTargetImmunizeApply() {
@@ -753,7 +1125,7 @@ async function handleTargetImmunizeApply() {
       targetBlockCert.value && targetAnalysis.value.profile.signer_thumbprint
         ? [targetAnalysis.value.profile.signer_thumbprint]
         : []
-    targetImmState.value = await applyTargetImmunization(
+    immunizationStateInfo.value = await applyTargetImmunization(
       targetAnalysis.value.profile,
       targetImmMode.value,
       true,
@@ -783,6 +1155,32 @@ async function handleOpenImmunizeAction() {
 // Safe mode
 // ---------------------------------------------------------------------------
 
+function handleRequestPrepareSafeMode(armBoot: boolean) {
+  if (!removeReport.value || removeReport.value.deferred_items.length === 0) {
+    errorMsg.value = t('当前没有被锁定 / 需要安全模式处理的项目。')
+    return
+  }
+  if (!armBoot) {
+    void handlePrepareSafeMode(false)
+    return
+  }
+  askConfirm({
+    title: t('确认写入一次性安全模式启动项？'),
+    message: t('将把 {count} 个待处理锁定项暂存，并修改 Windows 启动配置（BCD），下次重启后将自动进入最小安全模式执行清理并恢复正常启动。', {
+      count: removeReport.value.deferred_items.length,
+    }),
+    bullets: [
+      t('修改 BCD 启动项需要管理员权限（Windows 下通过 UAC 调用 uproot-cli.exe）'),
+      t('如需取消，可随时在本页面点击「取消安全模式恢复正常启动」'),
+    ],
+    confirmLabel: t('确认写入 safeboot'),
+    danger: true,
+    action: async () => {
+      await handlePrepareSafeMode(true)
+    },
+  })
+}
+
 async function handlePrepareSafeMode(armBoot: boolean) {
   if (!removeReport.value || removeReport.value.deferred_items.length === 0) {
     errorMsg.value = t('当前没有被锁定 / 需要安全模式处理的项目。')
@@ -805,8 +1203,20 @@ async function handlePrepareSafeMode(armBoot: boolean) {
   }
 }
 
+function handleRequestCancelSafeMode() {
+  askConfirm({
+    title: t('确认取消安全模式？'),
+    message: t('将清除一次性 safeboot 启动标志，恢复下次重启进入正常桌面。'),
+    confirmLabel: t('确认恢复正常启动'),
+    action: async () => {
+      await handleCancelSafeMode()
+    },
+  })
+}
+
 async function handleCancelSafeMode() {
   busy.value = true
+  errorMsg.value = null
   try {
     await cancelSafeMode()
     safeModeResult.value = t('已清除 safeboot 标志，恢复正常启动。')
@@ -822,21 +1232,30 @@ async function handleCancelSafeMode() {
 // Rule-pack immunization
 // ---------------------------------------------------------------------------
 
+function parseThumbprints(): string[] {
+  return immThumbprints.value
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
 async function handlePreviewImmunize() {
+  const tps = parseThumbprints()
+  if (!immAppLocker.value && !immWdac.value && tps.length === 0) {
+    errorMsg.value = t('请至少勾选 AppLocker 或 WDAC 其中一个策略模块，或填写证书指纹。')
+    return
+  }
   busy.value = true
   errorMsg.value = null
   try {
-    const tps = immThumbprints.value
-      .split(/[\s,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
     immunizePreview.value = await previewImmunization(
-      'qihoo-360',
+      immRulePackId.value,
       immMode.value,
       immAppLocker.value,
       immWdac.value,
       tps,
     )
+    immPreviewStale.value = false
     showToast(t('已生成策略防护 XML 预览'))
   } catch (e) {
     errorMsg.value = String(e)
@@ -868,22 +1287,60 @@ async function handleExtractCert() {
   }
 }
 
+function handleRequestApplyImmunize() {
+  const tps = parseThumbprints()
+  if (!immAppLocker.value && !immWdac.value && tps.length === 0) {
+    errorMsg.value = t('请至少勾选 AppLocker 或 WDAC 其中一个策略模块，或填写证书指纹。')
+    return
+  }
+  if (immunizePreview.value && immPreviewStale.value) {
+    errorMsg.value = t('预览已过期：设置已更改，请重新生成预览后再应用。')
+    return
+  }
+  const modules = [
+    immAppLocker.value ? 'AppLocker' : null,
+    immWdac.value ? 'WDAC' : null,
+  ]
+    .filter(Boolean)
+    .join(' + ')
+  const bullets = [
+    t('策略模块：{modules}', { modules: modules || '—' }),
+    t('需要管理员权限时，Windows 客户端会通过 UAC 调用 uproot-cli.exe'),
+  ]
+  if (tps.length > 0) {
+    bullets.push(t('将同时把 {count} 个证书指纹加入不受信任发布者黑名单（可能影响同发布者软件）', { count: tps.length }))
+  }
+  if (immMode.value === 'enforce') {
+    bullets.push(t('Enforce 强制模式会直接阻止匹配的程序启动，建议先用 Audit 模式验证无误再启用。'))
+  }
+  askConfirm({
+    title: t('确认应用策略防护？'),
+    message: t('即将把 {mode} 模式策略写入系统（规则源：{target}）。', {
+      mode: modeLabel(immMode.value),
+      target: immRulePackId.value,
+    }),
+    bullets,
+    confirmLabel: t('确认应用'),
+    danger: immMode.value === 'enforce' || tps.length > 0,
+    action: async () => {
+      await handleApplyImmunize()
+    },
+  })
+}
+
 async function handleApplyImmunize() {
   busy.value = true
   errorMsg.value = null
   try {
-    const tps = immThumbprints.value
-      .split(/[\s,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-    immunizationState.value = await applyImmunization(
-      'qihoo-360',
+    const tps = parseThumbprints()
+    immunizationStateInfo.value = await applyImmunization(
+      immRulePackId.value,
       immMode.value,
       immAppLocker.value,
       immWdac.value,
       tps,
     )
-    showToast(t('策略防护已应用（模式: {mode}，支持随时一键回滚）', { mode: immMode.value }))
+    showToast(t('策略防护已应用（模式: {mode}，支持随时一键回滚）', { mode: modeLabel(immMode.value) }))
   } catch (e) {
     errorMsg.value = String(e)
   } finally {
@@ -891,15 +1348,33 @@ async function handleApplyImmunize() {
   }
 }
 
-async function handleRollbackImmunize() {
-  const statePath =
-    immunizationState.value?.applocker_xml_path?.replace(/[^\\/]+$/, 'immunization-state.json') ??
-    (targetImmState.value?.applocker_xml_path?.replace(/[^\\/]+$/, 'immunization-state.json') ??
-      'C:\\ProgramData\\uproot\\immunize\\immunization-state.json')
+function handleRequestRollbackImmunize() {
+  const statePath = immunizationStateInfo.value?.state_path
+  if (!statePath) {
+    errorMsg.value = t('无法确定策略状态文件路径，请先应用策略或检查 ProgramData\\uproot\\immunize。')
+    return
+  }
+  askConfirm({
+    title: t('确认回滚策略防护？'),
+    message: t('将撤销已应用的 AppLocker / WDAC 策略与证书黑名单。'),
+    bullets: [
+      t('状态文件：{path}', { path: statePath }),
+      t('需要管理员权限时，Windows 客户端会通过 UAC 调用 uproot-cli.exe'),
+    ],
+    confirmLabel: t('回滚策略防护'),
+    danger: true,
+    action: async () => {
+      await handleRollbackImmunize(statePath)
+    },
+  })
+}
+
+async function handleRollbackImmunize(statePath: string) {
   busy.value = true
   errorMsg.value = null
   try {
-    immunizationState.value = await rollbackImmunization(statePath)
+    const nextState = await rollbackImmunization(statePath)
+    immunizationStateInfo.value = { state: nextState, state_path: statePath }
     showToast(t('已一键回滚策略防护'))
   } catch (e) {
     errorMsg.value = String(e)
@@ -907,6 +1382,20 @@ async function handleRollbackImmunize() {
     busy.value = false
   }
 }
+
+watch([immRulePackId, immMode, immAppLocker, immWdac, immThumbprints], () => {
+  if (immunizePreview.value) immPreviewStale.value = true
+})
+
+watch([targetImmMode, targetBlockCert], () => {
+  if (targetImmPreview.value && targetAnalysis.value) {
+    if (!busy.value) {
+      void handleTargetImmunizePreview()
+    } else {
+      targetImmPreviewStale.value = true
+    }
+  }
+})
 
 async function handleForensics() {
   busy.value = true
@@ -958,8 +1447,17 @@ function hydrateFromSession(session: Awaited<ReturnType<typeof loadLastSession>>
 
 onMounted(async () => {
   initLocale()
+  initTheme()
   status.value = await getSystemStatus()
   rulePacks.value = await listRulePacks()
+  if (rulePacks.value.length > 0 && !rulePacks.value.some((p) => p.id === immRulePackId.value)) {
+    immRulePackId.value = rulePacks.value[0].id
+  }
+  try {
+    immunizationStateInfo.value = await loadImmunizationState()
+  } catch (err) {
+    console.warn('load immunization state failed', err)
+  }
   try {
     const session = await loadLastSession()
     hydrateFromSession(session)
@@ -978,9 +1476,14 @@ onMounted(async () => {
         } else if (payload.type === 'drop') {
           dragActive.value = false
           if (payload.paths.length > 0) {
-            activeTab.value = 'scan'
-            entryMode.value = 'target'
-            void requestAnalyzeTarget(payload.paths[0])
+            if (activeTab.value === 'immunize') {
+              certFilePath.value = payload.paths[0]
+              showToast(t('已填入证书样本路径，可点击「提取指纹」。'))
+            } else {
+              activeTab.value = 'scan'
+              entryMode.value = 'target'
+              void requestAnalyzeTarget(payload.paths[0])
+            }
           }
         }
       })
@@ -1020,7 +1523,19 @@ onBeforeUnmount(() => {
           ]"
         >
           <component :is="item.icon" class="h-4 w-4 shrink-0" />
-          <span>{{ item.label }}</span>
+          <span class="flex-1 text-left">{{ item.label }}</span>
+          <Badge
+            v-if="item.id === 'safemode' && (removeReport?.deferred_items.length ?? 0) > 0"
+            variant="destructive"
+          >
+            {{ removeReport?.deferred_items.length }}
+          </Badge>
+          <Badge
+            v-else-if="item.id === 'immunize' && immunizationState?.active"
+            variant="success"
+          >
+            {{ t('已启用') }}
+          </Badge>
         </button>
       </nav>
       <div class="space-y-2 border-t p-3 text-xs">
@@ -1039,6 +1554,12 @@ onBeforeUnmount(() => {
             <span class="text-muted-foreground">{{ t('运行模式') }}</span>
             <Badge :variant="status.runtime_mode === 'tauri' ? 'info' : 'secondary'">
               {{ status.runtime_mode === 'tauri' ? t('Tauri 原生') : t('浏览器预览') }}
+            </Badge>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-muted-foreground">{{ t('启动状态') }}</span>
+            <Badge :variant="status.is_safemode ? 'warning' : 'outline'">
+              {{ status.is_safemode ? t('安全模式中') : t('正常启动') }}
             </Badge>
           </div>
         </div>
@@ -1077,9 +1598,9 @@ onBeforeUnmount(() => {
       </header>
 
       <div class="flex-1 space-y-5 overflow-y-auto p-6">
-        <Alert v-if="errorMsg" variant="destructive">
+        <Alert v-if="sidecarMissingOnWindows" variant="warning">
           <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
-          <div class="selectable break-all">{{ errorMsg }}</div>
+          <span>{{ t('未找到 uproot-cli.exe sidecar：普通用户权限下发起清理 / 安全模式 / 策略防护将无法通过 UAC 提权执行。请以管理员身份运行或将 uproot-cli.exe 放在同目录。') }}</span>
         </Alert>
 
         <Alert v-if="busyText" variant="info">
@@ -1177,16 +1698,42 @@ onBeforeUnmount(() => {
                   {{ t('自动识别目标软件、关联痕迹、持久化机制与本地源头，并给出保守 / 标准 / 彻底三档清理方案。') }}
                 </p>
                 <div class="mx-auto mt-3 flex max-w-2xl flex-col gap-2 sm:flex-row">
-                  <input
-                    v-model="targetPathInput"
-                    type="text"
-                    :placeholder="t('例如 C:\\Users\\Alice\\Desktop\\某某软件.lnk')"
-                    class="h-10 flex-1 rounded-md border bg-background px-3 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
-                    @keyup.enter="requestAnalyzeTarget(targetPathInput)"
-                  />
+                  <div class="relative flex flex-1 items-center">
+                    <input
+                      v-model="targetPathInput"
+                      type="text"
+                      :placeholder="t('例如 C:\\Users\\Alice\\Desktop\\某某软件.lnk')"
+                      class="h-10 w-full rounded-md border bg-background px-3 pr-8 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
+                      @keyup.enter="requestAnalyzeTarget(targetPathInput)"
+                    />
+                    <button
+                      v-if="targetPathInput"
+                      type="button"
+                      :aria-label="t('清空')"
+                      :title="t('清空')"
+                      class="absolute right-2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                      @click="targetPathInput = ''"
+                    >
+                      <X class="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                   <Button :disabled="busy || !targetPathInput.trim()" @click="requestAnalyzeTarget(targetPathInput)">
                     <ScanSearch class="h-4 w-4" />
                     {{ t('开始分析') }}
+                  </Button>
+                </div>
+                <div class="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  <Button variant="outline" size="sm" :disabled="busy" @click="handleBrowseTarget('file')">
+                    <FolderOpen class="h-3.5 w-3.5" />
+                    {{ t('浏览文件') }}
+                  </Button>
+                  <Button variant="outline" size="sm" :disabled="busy" @click="handleBrowseTarget('folder')">
+                    <FolderOpen class="h-3.5 w-3.5" />
+                    {{ t('浏览文件夹') }}
+                  </Button>
+                  <Button variant="secondary" size="sm" :disabled="busy" @click="openTargetPicker">
+                    <List class="h-3.5 w-3.5" />
+                    {{ t('从本机选择') }}
                   </Button>
                 </div>
                 <div class="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
@@ -1212,16 +1759,36 @@ onBeforeUnmount(() => {
                 @drop.prevent="handleBrowserDrop"
               >
                 <div class="text-xs text-muted-foreground">{{ t('拖入新文件或粘贴路径可重新分析其他目标') }}</div>
-                <div class="flex min-w-[280px] flex-1 items-center gap-2 sm:flex-none">
-                  <input
-                    v-model="targetPathInput"
-                    type="text"
-                    :placeholder="t('粘贴新的快捷方式 / 路径')"
-                    class="h-8 flex-1 rounded-md border bg-background px-3 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
-                    @keyup.enter="requestAnalyzeTarget(targetPathInput)"
-                  />
+                <div class="flex min-w-[280px] flex-1 flex-wrap items-center gap-2 sm:flex-none">
+                  <div class="relative flex min-w-[220px] flex-1 items-center">
+                    <input
+                      v-model="targetPathInput"
+                      type="text"
+                      :placeholder="t('粘贴新的快捷方式 / 路径')"
+                      class="h-8 w-full rounded-md border bg-background px-3 pr-7 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
+                      @keyup.enter="requestAnalyzeTarget(targetPathInput)"
+                    />
+                    <button
+                      v-if="targetPathInput"
+                      type="button"
+                      :aria-label="t('清空')"
+                      :title="t('清空')"
+                      class="absolute right-1.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                      @click="targetPathInput = ''"
+                    >
+                      <X class="h-3 w-3" />
+                    </button>
+                  </div>
                   <Button size="sm" :disabled="busy || !targetPathInput.trim()" @click="requestAnalyzeTarget(targetPathInput)">
                     {{ t('分析') }}
+                  </Button>
+                  <Button size="sm" variant="outline" :disabled="busy" @click="handleBrowseTarget('file')">
+                    <FolderOpen class="h-3.5 w-3.5" />
+                    {{ t('浏览文件') }}
+                  </Button>
+                  <Button size="sm" variant="outline" :disabled="busy" @click="openTargetPicker">
+                    <List class="h-3.5 w-3.5" />
+                    {{ t('从本机选择') }}
                   </Button>
                 </div>
               </div>
@@ -1272,7 +1839,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="flex shrink-0 items-center gap-2">
                 <Button size="sm" variant="outline" @click="showTargetDetails = !showTargetDetails">
-                  {{ showTargetDetails ? t('收起目标详情') : t('目标详情与源头') }} ({{ targetAnalysis.source_candidates.length }})
+                  {{ showTargetDetails ? t('收起目标详情') : t('目标详情与源头') }} ({{ targetDetailCount }})
                 </Button>
                 <Button v-if="!targetImmPreview" size="sm" variant="outline" :disabled="busy" @click="handleTargetImmunizePreview">
                   <ShieldCheck class="h-3.5 w-3.5" />
@@ -1324,7 +1891,7 @@ onBeforeUnmount(() => {
                 <div class="max-h-56 space-y-1.5 overflow-y-auto pr-1">
                   <div v-for="(s, idx) in targetAnalysis.source_candidates" :key="idx" class="space-y-0.5 rounded-md border bg-muted/30 p-2 text-xs">
                     <div class="flex items-center justify-between gap-2">
-                      <span class="font-medium">{{ s.kind }}</span>
+                      <span class="font-medium">{{ t(SOURCE_KIND_LABELS[s.kind] ?? s.kind) }}</span>
                       <Badge :variant="s.in_standard_plan ? 'warning' : 'outline'">
                         {{ s.in_standard_plan ? t('纳入标准方案') : t('仅提示') }}
                       </Badge>
@@ -1352,12 +1919,24 @@ onBeforeUnmount(() => {
           <Card v-if="targetImmPreview && targetAnalysis" id="target-imm-preview" class="space-y-3 p-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="text-sm font-semibold">{{ t('策略防护预览 · {name}', { name: targetAnalysis.profile.display_name }) }}</div>
-              <div class="flex items-center gap-2">
-                <Button size="sm" :variant="targetImmMode === 'audit' ? 'default' : 'outline'" @click="targetImmMode = 'audit'">Audit</Button>
-                <Button size="sm" :variant="targetImmMode === 'enforce' ? 'destructive' : 'outline'" @click="targetImmMode = 'enforce'">Enforce</Button>
-                <Button size="sm" :disabled="busy" @click="handleTargetImmunizeApply">{{ t('应用策略防护') }}</Button>
+              <div class="flex flex-wrap items-center gap-2">
+                <Button size="sm" :variant="targetImmMode === 'audit' ? 'default' : 'outline'" :disabled="busy" @click="targetImmMode = 'audit'">{{ t('审计 (Audit)') }}</Button>
+                <Button size="sm" :variant="targetImmMode === 'enforce' ? 'destructive' : 'outline'" :disabled="busy" @click="targetImmMode = 'enforce'">{{ t('强制 (Enforce)') }}</Button>
+                <Button v-if="targetImmPreviewStale" size="sm" variant="outline" :disabled="busy" @click="handleTargetImmunizePreview">
+                  <RefreshCw class="h-3.5 w-3.5" />
+                  {{ t('重新生成预览') }}
+                </Button>
+                <Button size="sm" :variant="targetImmMode === 'enforce' ? 'destructive' : 'default'" :disabled="busy || targetImmPreviewStale" @click="handleRequestTargetImmunizeApply">{{ t('应用策略防护') }}</Button>
+                <Button v-if="immunizationState?.active" size="sm" variant="secondary" :disabled="busy" @click="handleRequestRollbackImmunize">
+                  <RotateCcw class="h-3.5 w-3.5" />
+                  {{ t('回滚策略防护') }}
+                </Button>
               </div>
             </div>
+            <Alert v-if="targetImmPreviewStale" variant="warning">
+              <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{{ t('预览已过期：设置已更改，请重新生成预览后再应用。') }}</span>
+            </Alert>
             <label
               v-if="targetAnalysis.profile.signer_thumbprint"
               class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
@@ -1365,6 +1944,9 @@ onBeforeUnmount(() => {
               <Checkbox v-model="targetBlockCert" />
               {{ t('同时把目标有效证书指纹加入不受信任发布者黑名单（影响同发布者软件）') }}
             </label>
+            <div v-if="targetImmPreview.thumbprints.length" class="text-xs text-amber-700 dark:text-amber-400">
+              {{ t('已包含在当前预览中的阻断指纹：{count} 个', { count: targetImmPreview.thumbprints.length }) }}
+            </div>
             <pre
               v-if="targetImmPreview.applocker_xml"
               class="max-h-36 overflow-auto rounded-md border bg-muted/50 p-2.5 font-mono text-[11px] selectable"
@@ -1373,28 +1955,76 @@ onBeforeUnmount(() => {
               v-if="targetImmPreview.wdac_xml"
               class="max-h-28 overflow-auto rounded-md border bg-muted/50 p-2.5 font-mono text-[11px] selectable"
             >{{ targetImmPreview.wdac_xml }}</pre>
-            <Alert v-if="targetImmState" variant="success">
+            <Alert v-if="immunizationState" :variant="immunizationState.active ? 'success' : 'default'">
               <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0" />
-              <span class="font-mono text-xs">
-                {{
-                  t('策略防护已应用 · 模式 {mode} · AppLocker {applocker} · WDAC {wdac}', {
-                    mode: targetImmState.mode,
-                    applocker: targetImmState.applocker_applied,
-                    wdac: targetImmState.wdac_applied,
-                  })
-                }}
-              </span>
+              <div class="space-y-0.5 text-xs">
+                <div>
+                  {{
+                    t('策略防护已应用 · 模式 {mode} · AppLocker: {applocker} · WDAC: {wdac}', {
+                      mode: modeLabel(immunizationState.mode),
+                      applocker: t(immunizationState.applocker_applied ? '已启用' : '未启用'),
+                      wdac: t(immunizationState.wdac_applied ? '已启用' : '未启用'),
+                    })
+                  }}
+                </div>
+                <div v-if="immunizationStateInfo?.state_path" class="break-all font-mono text-[11px] text-muted-foreground selectable">
+                  {{ t('策略状态文件:') }} {{ immunizationStateInfo.state_path }}
+                </div>
+              </div>
             </Alert>
           </Card>
+
+          <!-- Scan warnings -->
+          <Alert v-if="scanReport?.warnings?.length" variant="warning">
+            <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+            <div class="space-y-1 text-xs">
+              <div class="font-medium">{{ t('扫描提示（{count} 条）', { count: scanReport.warnings.length }) }}</div>
+              <div v-for="(w, idx) in scanReport.warnings" :key="idx" class="selectable">
+                <span class="font-mono text-muted-foreground">[{{ w.layer }}]</span> {{ w.message }}
+              </div>
+            </div>
+          </Alert>
 
           <!-- Compact stats + selection toolbar -->
           <Card v-if="scanReport" class="space-y-2.5 p-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                <span class="rounded-md border bg-muted/40 px-2 py-1">{{ t('发现总项') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.total }}</strong></span>
-                <span class="rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-amber-700 dark:text-amber-400">{{ t('可安全删除') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.removable }}</strong></span>
-                <span class="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-emerald-700 dark:text-emerald-400">{{ t('受保护保留') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.protected }}</strong></span>
-                <span class="rounded-md border border-rose-500/25 bg-rose-500/10 px-2 py-1 text-rose-700 dark:text-rose-400">{{ t('建议安全模式') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.safemode }}</strong></span>
+                <button
+                  type="button"
+                  class="rounded-md border px-2 py-1 transition-colors cursor-pointer"
+                  :class="findingsFilter === 'all' ? 'border-primary bg-primary/10 font-medium' : 'bg-muted/40 hover:bg-muted'"
+                  @click="findingsFilter = 'all'"
+                >{{ t('发现总项') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.total }}</strong></button>
+                <button
+                  type="button"
+                  class="rounded-md border px-2 py-1 text-amber-700 transition-colors dark:text-amber-400 cursor-pointer"
+                  :class="findingsFilter === 'removable' ? 'border-amber-500 bg-amber-500/20 ring-1 ring-amber-500/40' : 'border-amber-500/25 bg-amber-500/10 hover:bg-amber-500/15'"
+                  @click="toggleFilter('removable')"
+                >{{ t('可安全删除') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.removable }}</strong></button>
+                <button
+                  type="button"
+                  class="rounded-md border px-2 py-1 text-emerald-700 transition-colors dark:text-emerald-400 cursor-pointer"
+                  :class="findingsFilter === 'protected' ? 'border-emerald-500 bg-emerald-500/20 ring-1 ring-emerald-500/40' : 'border-emerald-500/25 bg-emerald-500/10 hover:bg-emerald-500/15'"
+                  @click="toggleFilter('protected')"
+                >{{ t('受保护保留') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.protected }}</strong></button>
+                <button
+                  type="button"
+                  class="rounded-md border px-2 py-1 text-rose-700 transition-colors dark:text-rose-400 cursor-pointer"
+                  :class="findingsFilter === 'safemode' ? 'border-rose-500 bg-rose-500/20 ring-1 ring-rose-500/40' : 'border-rose-500/25 bg-rose-500/10 hover:bg-rose-500/15'"
+                  @click="toggleFilter('safemode')"
+                >{{ t('建议安全模式') }} <strong class="ml-1 text-sm tabular-nums">{{ stats.safemode }}</strong></button>
+                <button
+                  type="button"
+                  class="rounded-md border px-2 py-1 transition-colors cursor-pointer"
+                  :class="findingsFilter === 'high' ? 'border-primary bg-primary/10 font-medium' : 'bg-muted/30 hover:bg-muted'"
+                  @click="toggleFilter('high')"
+                >{{ t('仅看高置信') }} <strong class="ml-1 tabular-nums">{{ stats.high }}</strong></button>
+                <button
+                  type="button"
+                  class="rounded-md border px-2 py-1 transition-colors cursor-pointer"
+                  :class="findingsFilter === 'selected' ? 'border-primary bg-primary/10 font-medium' : 'bg-muted/30 hover:bg-muted'"
+                  @click="toggleFilter('selected')"
+                >{{ t('仅看已勾选') }} <strong class="ml-1 tabular-nums">{{ stats.selected }}</strong></button>
               </div>
               <div v-if="!removeReport" class="flex items-center gap-3 text-xs text-muted-foreground">
                 <label class="flex cursor-pointer items-center gap-1.5">
@@ -1407,36 +2037,84 @@ onBeforeUnmount(() => {
                 </label>
               </div>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" :disabled="!!removeReport" @click="selectAllRemovable">{{ t('全选可删除项') }}</Button>
-              <Button variant="ghost" size="sm" :disabled="!!removeReport" @click="clearSelection">
-                {{ t('清空勾选 ({count})', { count: stats.selected }) }}
-              </Button>
-              <template v-if="targetModeActive">
-                <span class="ml-1 text-xs text-muted-foreground">{{ t('方案强度:') }}</span>
-                <Button size="sm" :variant="targetStrength === 'conservative' ? 'default' : 'outline'" :disabled="!!removeReport" @click="handleTargetStrengthChange('conservative')">{{ t('保守') }}</Button>
-                <Button size="sm" :variant="targetStrength === 'standard' ? 'default' : 'outline'" :disabled="!!removeReport" @click="handleTargetStrengthChange('standard')">{{ t('标准（推荐）') }}</Button>
-                <Button size="sm" :variant="targetStrength === 'thorough' ? 'default' : 'outline'" :disabled="!!removeReport" @click="handleTargetStrengthChange('thorough')">{{ t('彻底') }}</Button>
-              </template>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <Button variant="outline" size="sm" :disabled="!!removeReport" @click="selectAllRemovable">{{ t('全选可删除项') }}</Button>
+                <Button variant="ghost" size="sm" :disabled="!!removeReport" @click="clearSelection">
+                  {{ t('清空勾选 ({count})', { count: stats.selected }) }}
+                </Button>
+                <template v-if="targetModeActive">
+                  <span class="ml-1 text-xs text-muted-foreground">{{ t('方案强度:') }}</span>
+                  <Button size="sm" :variant="targetStrength === 'conservative' ? 'default' : 'outline'" :disabled="!!removeReport" @click="handleTargetStrengthChange('conservative')">{{ t('保守') }}</Button>
+                  <Button size="sm" :variant="targetStrength === 'standard' ? 'default' : 'outline'" :disabled="!!removeReport" @click="handleTargetStrengthChange('standard')">{{ t('标准（推荐）') }}</Button>
+                  <Button size="sm" :variant="targetStrength === 'thorough' ? 'default' : 'outline'" :disabled="!!removeReport" @click="handleTargetStrengthChange('thorough')">{{ t('彻底') }}</Button>
+                </template>
+              </div>
+              <div class="flex items-center gap-2">
+                <div class="relative flex items-center">
+                  <input
+                    v-model="findingsQuery"
+                    type="text"
+                    :placeholder="t('搜索名称、路径或类型…')"
+                    class="h-8 w-56 rounded-md border bg-background px-2.5 pr-7 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                  <button
+                    v-if="findingsQuery"
+                    type="button"
+                    :aria-label="t('清空')"
+                    class="absolute right-1.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                    @click="findingsQuery = ''"
+                  >
+                    <X class="h-3 w-3" />
+                  </button>
+                </div>
+                <span v-if="hasActiveFindingFilter" class="text-[11px] text-muted-foreground tabular-nums">
+                  {{ t('显示 {shown} / {total} 项', { shown: filteredFindingsCount, total: stats.total }) }}
+                </span>
+                <Button v-if="hasActiveFindingFilter" variant="ghost" size="sm" @click="resetFindingFilters">
+                  {{ t('清除筛选') }}
+                </Button>
+              </div>
             </div>
           </Card>
 
           <!-- Findings + evidence -->
           <div v-if="scanReport" class="grid grid-cols-12 gap-4">
             <div class="col-span-8 space-y-3">
+              <Card v-if="!filteredGroupedFindings.length" class="space-y-2 p-6 text-center">
+                <div class="text-sm text-muted-foreground">{{ t('没有符合当前搜索或筛选条件的条目。') }}</div>
+                <Button variant="outline" size="sm" @click="resetFindingFilters">{{ t('清除筛选') }}</Button>
+              </Card>
 
-              <Card v-for="group in groupedFindings" :key="group.productName" class="overflow-hidden">
+              <Card v-for="group in filteredGroupedFindings" :key="group.productName" class="overflow-hidden">
                 <button
                   type="button"
-                  class="flex w-full items-center justify-between bg-muted/40 px-4 py-3 text-left transition-colors hover:bg-muted/70 cursor-pointer"
+                  class="flex w-full flex-wrap items-center justify-between gap-2 bg-muted/40 px-4 py-3 text-left transition-colors hover:bg-muted/70 cursor-pointer"
                   @click="toggleGroup(group.productName)"
                 >
-                  <div class="flex items-center gap-2 text-sm font-medium">
-                    <ChevronDown v-if="expandedGroups.has(group.productName)" class="h-4 w-4 text-muted-foreground" />
-                    <ChevronRight v-else class="h-4 w-4 text-muted-foreground" />
-                    <span>{{ group.productName }}</span>
+                  <div class="flex min-w-0 items-center gap-2 text-sm font-medium">
+                    <ChevronDown v-if="expandedGroups.has(group.productName)" class="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <ChevronRight v-else class="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span class="truncate">{{ group.productName }}</span>
                   </div>
-                  <div class="flex items-center gap-1.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <template v-if="!removeReport && group.removableCount > 0">
+                      <span
+                        role="button"
+                        tabindex="0"
+                        class="rounded border bg-background px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
+                        @click.stop="selectGroupItems(group.productName, true)"
+                        @keyup.enter.stop="selectGroupItems(group.productName, true)"
+                      >{{ t('全选本组') }}</span>
+                      <span
+                        v-if="group.selectedRemovableCount > 0"
+                        role="button"
+                        tabindex="0"
+                        class="rounded border bg-background px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
+                        @click.stop="selectGroupItems(group.productName, false)"
+                        @keyup.enter.stop="selectGroupItems(group.productName, false)"
+                      >{{ t('清空本组') }}</span>
+                    </template>
                     <Badge variant="warning">{{ t('可删 {count}', { count: group.removableCount }) }}</Badge>
                     <Badge v-if="group.protectedCount" variant="success">{{ t('保护 {count}', { count: group.protectedCount }) }}</Badge>
                     <Badge v-if="group.safemodeCount" variant="destructive">{{ t('安全模式 {count}', { count: group.safemodeCount }) }}</Badge>
@@ -1506,18 +2184,31 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
                 <div v-if="dryRunReport" class="space-y-2 rounded-lg border bg-muted/30 p-3">
-                  <div class="flex items-center justify-between text-xs">
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span class="font-medium">{{ t('Dry-Run 预览（未修改系统）') }}</span>
                     <Badge variant="outline">{{ t('{count} 项', { count: dryRunReport.outcomes.length }) }}</Badge>
                   </div>
-                  <div class="max-h-36 space-y-1 overflow-y-auto">
+                  <p class="text-[11px] text-muted-foreground">
+                    {{ t('将按以下阶段顺序执行（先停止触发器/服务，再清理文件与注册表；执行前自动备份）') }}
+                  </p>
+                  <div class="max-h-52 space-y-1.5 overflow-y-auto pr-1">
                     <div
-                      v-for="o in dryRunReport.outcomes"
+                      v-for="(o, idx) in dryRunReport.outcomes"
                       :key="o.finding_id"
-                      class="flex items-center justify-between gap-3 rounded-md bg-background/60 px-3 py-1.5 text-xs"
+                      class="space-y-1 rounded-md border bg-background/70 px-3 py-2 text-xs"
                     >
-                      <span class="truncate font-mono selectable">{{ o.target }}</span>
-                      <span class="shrink-0 text-muted-foreground">{{ t(ARTIFACT_KIND_LABELS[o.kind]) }}</span>
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span class="font-mono text-[11px] text-muted-foreground">#{{ idx + 1 }}</span>
+                          <span class="truncate font-medium">{{ dryRunItemMap.get(o.finding_id)?.display_name || o.target }}</span>
+                          <Badge variant="outline">{{ t(ARTIFACT_KIND_LABELS[o.kind]) }}</Badge>
+                          <Badge v-if="dryRunItemMap.get(o.finding_id)?.requires_admin" variant="info">{{ t('需管理员') }}</Badge>
+                          <Badge v-if="dryRunItemMap.get(o.finding_id)?.likely_needs_safemode" variant="destructive">{{ t('建议安全模式') }}</Badge>
+                          <Badge v-if="cleanupPlan?.run_uninstallers && dryRunItemMap.get(o.finding_id)?.uninstall_cmd" variant="warning">{{ t('将调用原卸载器') }}</Badge>
+                        </div>
+                      </div>
+                      <div class="truncate font-mono text-[11px] text-muted-foreground selectable">{{ o.target }}</div>
+                      <div class="text-[11px] text-muted-foreground">{{ localizeOutcomeMessage(o.message) }}</div>
                     </div>
                   </div>
                 </div>
@@ -1541,6 +2232,15 @@ onBeforeUnmount(() => {
                   </Badge>
                 </div>
                 <div class="flex flex-wrap gap-2">
+                  <Button
+                    v-if="failedFindings.length > 0"
+                    variant="destructive"
+                    :disabled="busy"
+                    @click="handleRetryFailed"
+                  >
+                    <RefreshCw class="h-4 w-4" />
+                    {{ t('重试失败项 ({count})', { count: failedFindings.length }) }}
+                  </Button>
                   <Button :disabled="busy" @click="handleVerifyAndShow">
                     <CheckCircle2 class="h-4 w-4" />
                     {{ verifyReport ? t('重新复检') : t('立即复检') }}
@@ -1571,6 +2271,18 @@ onBeforeUnmount(() => {
                   </Button>
                   <Button variant="ghost" @click="handleStartNewTask">{{ t('开始新任务') }}</Button>
                 </div>
+                <Alert v-if="failedFindings.length > 0" variant="destructive">
+                  <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{{ t('存在 {count} 个失败项，可直接一键生成重试预览。', { count: failedFindings.length }) }}</span>
+                </Alert>
+                <Alert v-if="removeReport.reboot_recommended" variant="warning">
+                  <RefreshCw class="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{{ t('建议先重启电脑再进行复检，以确认驱动、服务或安装目录是否彻底清除。') }}</span>
+                </Alert>
+                <Alert v-if="removeReport.safemode_recommended" variant="destructive">
+                  <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{{ t('存在被锁定或被拦截的项目，建议前往「安全模式」编排一次性清理。') }}</span>
+                </Alert>
                 <Alert v-if="verifyReport" :variant="verifyReport.summary_clean ? 'success' : 'warning'">
                   <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
@@ -1617,6 +2329,14 @@ onBeforeUnmount(() => {
                     <div v-if="activeFinding.signer">
                       <div class="text-muted-foreground">{{ t('数字签名 / 发布者') }}</div>
                       <div class="break-all font-mono selectable">{{ activeFinding.signer }}</div>
+                    </div>
+                    <div v-if="activeFinding.uninstall_cmd">
+                      <div class="text-muted-foreground">{{ t('卸载命令') }}</div>
+                      <div class="mt-1 break-all rounded bg-muted/60 p-2 font-mono selectable">{{ activeFinding.uninstall_cmd }}</div>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                      <Badge v-if="activeFinding.requires_admin" variant="info">{{ t('需管理员') }}</Badge>
+                      <Badge v-if="activeFinding.likely_needs_safemode" variant="destructive">{{ t('建议安全模式') }}</Badge>
                     </div>
                     <div v-if="!activeFinding.removable && activeFinding.protection_reason">
                       <Alert variant="success">
@@ -1671,14 +2391,27 @@ onBeforeUnmount(() => {
                 }}
               </span>
             </Alert>
+            <Alert v-if="verifyReport?.warnings?.length" variant="warning">
+              <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+              <div class="space-y-1 text-xs">
+                <div class="font-medium">{{ t('复检提示（{count} 条）', { count: verifyReport.warnings.length }) }}</div>
+                <div v-for="(w, idx) in verifyReport.warnings" :key="idx" class="selectable">
+                  <span class="font-mono text-muted-foreground">[{{ w.layer }}]</span> {{ w.message }}
+                </div>
+              </div>
+            </Alert>
             <div v-if="verifyReport" class="divide-y rounded-lg border">
               <div v-for="(entry, i) in verifyReport.entries" :key="i" class="flex items-center justify-between gap-4 px-4 py-2.5 text-sm">
-                <div class="min-w-0">
+                <div class="min-w-0 space-y-0.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <Badge variant="outline">{{ t(ARTIFACT_KIND_LABELS[entry.kind]) }}</Badge>
+                    <span class="truncate text-xs font-medium">{{ entry.product_name }}</span>
+                  </div>
                   <div class="truncate font-mono text-xs selectable">{{ entry.target }}</div>
                   <div class="text-xs text-muted-foreground">{{ localizeOutcomeMessage(entry.detail) }}</div>
                 </div>
-                <Badge :variant="entry.status === 'removed' || entry.status === 'protected_kept' ? 'success' : 'destructive'">
-                  {{ entry.status }}
+                <Badge :variant="verifyStatusVariant(entry.status)">
+                  {{ t(VERIFY_STATUS_LABELS[entry.status] ?? entry.status) }}
                 </Badge>
               </div>
             </div>
@@ -1708,9 +2441,9 @@ onBeforeUnmount(() => {
               </span>
             </Alert>
             <div class="flex flex-wrap gap-2">
-              <Button variant="outline" :disabled="busy" @click="handlePrepareSafeMode(false)">{{ t('仅生成阶段任务文件') }}</Button>
-              <Button variant="destructive" :disabled="busy" @click="handlePrepareSafeMode(true)">{{ t('写入一次性 safeboot 启动项') }}</Button>
-              <Button variant="secondary" :disabled="busy" @click="handleCancelSafeMode">
+              <Button variant="outline" :disabled="busy" @click="handleRequestPrepareSafeMode(false)">{{ t('仅生成阶段任务文件') }}</Button>
+              <Button variant="destructive" :disabled="busy" @click="handleRequestPrepareSafeMode(true)">{{ t('写入一次性 safeboot 启动项') }}</Button>
+              <Button variant="secondary" :disabled="busy" @click="handleRequestCancelSafeMode">
                 <RotateCcw class="h-4 w-4" />
                 {{ t('取消安全模式恢复正常启动') }}
               </Button>
@@ -1730,6 +2463,17 @@ onBeforeUnmount(() => {
                 {{ t('默认使用') }} <strong>Audit</strong> {{ t('模式生成策略供核验，不硬编码未验证证书指纹。请先在 Windows 实机用') }}
                 <code class="rounded bg-muted px-1 py-0.5 text-xs">uproot-cli immunize extract-cert</code> {{ t('提取真实指纹。') }}
               </p>
+            </div>
+            <div v-if="rulePacks.length > 0" class="space-y-1.5 text-sm">
+              <label class="block font-medium">{{ t('请选择规则包') }}</label>
+              <select
+                v-model="immRulePackId"
+                class="h-9 w-full max-w-md rounded-md border bg-background px-3 text-sm"
+              >
+                <option v-for="pack in rulePacks" :key="pack.id" :value="pack.id">
+                  {{ pack.name }} ({{ pack.id }} · v{{ pack.version }})
+                </option>
+              </select>
             </div>
             <div class="grid grid-cols-2 gap-4 text-sm">
               <div class="space-y-2">
@@ -1766,6 +2510,10 @@ onBeforeUnmount(() => {
                   :placeholder="t('例如 C:\\Downloads\\360se_setup.exe')"
                   class="h-9 flex-1 rounded-md border bg-background px-3 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
                 />
+                <Button size="sm" variant="outline" :disabled="busy" @click="handleBrowseCertFile">
+                  <FolderOpen class="h-3.5 w-3.5" />
+                  {{ t('浏览文件') }}
+                </Button>
                 <Button size="sm" variant="outline" :disabled="busy" @click="handleExtractCert">{{ t('提取指纹') }}</Button>
               </div>
               <div v-if="extractedCert" class="pt-1 font-mono text-[11px] text-muted-foreground selectable">
@@ -1781,21 +2529,33 @@ onBeforeUnmount(() => {
                 class="w-full rounded-md border bg-background px-3 py-2 font-mono text-xs selectable focus:outline-none focus:ring-2 focus:ring-ring"
               />
             </div>
+            <Alert v-if="immunizePreview && immPreviewStale" variant="warning">
+              <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{{ t('预览已过期：设置已更改，请重新生成预览后再应用。') }}</span>
+            </Alert>
             <div class="flex flex-wrap gap-2">
               <Button variant="outline" :disabled="busy" @click="handlePreviewImmunize">{{ t('生成策略 XML 预览') }}</Button>
-              <Button :variant="immMode === 'enforce' ? 'destructive' : 'default'" :disabled="busy" @click="handleApplyImmunize">
+              <Button :variant="immMode === 'enforce' ? 'destructive' : 'default'" :disabled="busy || (!!immunizePreview && immPreviewStale)" @click="handleRequestApplyImmunize">
                 {{ t('应用策略防护 (UAC)') }}
               </Button>
-              <Button variant="secondary" :disabled="busy" @click="handleRollbackImmunize">
+              <Button variant="secondary" :disabled="busy || !immunizationStateInfo?.state_path || !immunizationState?.active" @click="handleRequestRollbackImmunize">
                 <RotateCcw class="h-3.5 w-3.5" />
                 {{ t('一键回滚策略防护 (UAC)') }}
               </Button>
             </div>
             <Alert v-if="immunizationState" :variant="immunizationState.active ? 'success' : 'default'">
               <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0" />
-              <span class="font-mono text-xs selectable">
-                {{ t('状态:') }} {{ immunizationState.active ? t('已启用') : t('已回滚停用') }} | {{ t('模式:') }} {{ immunizationState.mode }} | AppLocker: {{ immunizationState.applocker_applied }} | WDAC: {{ immunizationState.wdac_applied }}
-              </span>
+              <div class="space-y-0.5 text-xs selectable">
+                <div>
+                  {{ t('状态:') }} {{ immunizationState.active ? t('已启用') : t('已回滚停用') }} ·
+                  {{ t('模式:') }} {{ modeLabel(immunizationState.mode) }} ·
+                  AppLocker: {{ t(immunizationState.applocker_applied ? '已启用' : '未启用') }} ·
+                  WDAC: {{ t(immunizationState.wdac_applied ? '已启用' : '未启用') }}
+                </div>
+                <div v-if="immunizationStateInfo?.state_path" class="break-all font-mono text-[11px] text-muted-foreground">
+                  {{ t('策略状态文件:') }} {{ immunizationStateInfo.state_path }}
+                </div>
+              </div>
             </Alert>
             <div v-if="immunizePreview" class="space-y-3">
               <div v-if="immunizePreview.applocker_xml" class="space-y-1">
@@ -1882,6 +2642,156 @@ onBeforeUnmount(() => {
         </template>
       </div>
     </main>
+
+    <!-- Floating dismissible error banner -->
+    <div v-if="errorMsg" class="fixed right-5 bottom-5 z-50 w-full max-w-md shadow-xl">
+      <Alert variant="destructive" class="border bg-card shadow-lg">
+        <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+        <div class="min-w-0 flex-1 break-all text-xs selectable">{{ errorMsg }}</div>
+        <button
+          type="button"
+          :aria-label="t('关闭')"
+          :title="t('关闭')"
+          class="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+          @click="errorMsg = null"
+        >
+          <X class="h-4 w-4" />
+        </button>
+      </Alert>
+    </div>
+
+    <!-- Target picker modal -->
+    <div v-if="pickerOpen" class="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4">
+      <Card class="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden">
+        <div class="flex items-center justify-between border-b px-5 py-3.5">
+          <div class="text-sm font-semibold">{{ t('从本机选择目标') }}</div>
+          <div class="flex items-center gap-2">
+            <Button variant="outline" size="sm" :disabled="pickerLoading" @click="refreshTargetPicker">
+              <RefreshCw :class="['h-3.5 w-3.5', pickerLoading && 'animate-spin']" />
+              {{ t('重新扫描') }}
+            </Button>
+            <button
+              type="button"
+              :aria-label="t('关闭')"
+              class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+              @click="pickerOpen = false"
+            >
+              <X class="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
+          <div class="inline-flex rounded-lg border bg-muted/40 p-1 text-xs">
+            <button
+              type="button"
+              class="rounded-md px-2.5 py-1 font-medium cursor-pointer"
+              :class="pickerTab === 'shortcuts' ? 'bg-background shadow-xs' : 'text-muted-foreground hover:text-foreground'"
+              @click="pickerTab = 'shortcuts'"
+            >
+              {{ t('桌面快捷方式') }} ({{ filteredShortcuts.length }})
+            </button>
+            <button
+              type="button"
+              class="rounded-md px-2.5 py-1 font-medium cursor-pointer"
+              :class="pickerTab === 'installed' ? 'bg-background shadow-xs' : 'text-muted-foreground hover:text-foreground'"
+              @click="pickerTab = 'installed'"
+            >
+              {{ t('已安装程序列表') }} ({{ filteredInstalledApps.length }})
+            </button>
+            <button
+              type="button"
+              class="rounded-md px-2.5 py-1 font-medium cursor-pointer"
+              :class="pickerTab === 'processes' ? 'bg-background shadow-xs' : 'text-muted-foreground hover:text-foreground'"
+              @click="pickerTab = 'processes'"
+            >
+              {{ t('运行中进程列表') }} ({{ filteredProcesses.length }})
+            </button>
+          </div>
+          <input
+            v-model="pickerQuery"
+            type="text"
+            :placeholder="t('搜索名称、路径、发布者或进程名…')"
+            class="h-8 w-full max-w-xs rounded-md border bg-background px-3 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+          />
+        </div>
+        <div class="flex-1 overflow-y-auto p-3">
+          <div v-if="pickerLoading" class="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+            <RefreshCw class="h-4 w-4 animate-spin" />
+            <span>{{ t('正在读取本机快捷方式、已安装程序与进程列表…') }}</span>
+          </div>
+          <template v-else-if="pickerTab === 'shortcuts'">
+            <div v-if="!filteredShortcuts.length" class="py-10 text-center text-xs text-muted-foreground">{{ t('未找到匹配项。') }}</div>
+            <button
+              v-for="(sc, idx) in filteredShortcuts"
+              :key="idx"
+              type="button"
+              class="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+              @click="requestAnalyzeTargetSeed({ kind: 'shortcut', path: sc.path }, sc.path)"
+            >
+              <div class="min-w-0">
+                <div class="truncate font-medium">{{ baseName(sc.path) }}</div>
+                <div class="truncate font-mono text-[11px] text-muted-foreground">{{ sc.target_path || sc.path }}</div>
+              </div>
+              <Badge v-if="sc.is_public_desktop" variant="outline">Public</Badge>
+            </button>
+          </template>
+          <template v-else-if="pickerTab === 'installed'">
+            <div v-if="!filteredInstalledApps.length" class="py-10 text-center text-xs text-muted-foreground">{{ t('未找到匹配项。') }}</div>
+            <button
+              v-for="(app, idx) in filteredInstalledApps"
+              :key="idx"
+              type="button"
+              class="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+              @click="
+                requestAnalyzeTargetSeed(
+                  {
+                    kind: 'installed_app',
+                    registry_key: app.registry_key,
+                    display_name: app.display_name,
+                    install_location: app.install_location,
+                  },
+                  app.install_location || app.display_name,
+                )
+              "
+            >
+              <div class="min-w-0">
+                <div class="truncate font-medium">{{ app.display_name }}</div>
+                <div class="truncate text-[11px] text-muted-foreground">
+                  {{ app.publisher || t('未知发布者') }} · <span class="font-mono">{{ app.install_location || t('未定位') }}</span>
+                </div>
+              </div>
+              <Badge v-if="app.display_version" variant="outline">v{{ app.display_version }}</Badge>
+            </button>
+          </template>
+          <template v-else>
+            <div v-if="!filteredProcesses.length" class="py-10 text-center text-xs text-muted-foreground">{{ t('未找到匹配项。') }}</div>
+            <button
+              v-for="(proc, idx) in filteredProcesses"
+              :key="`${proc.pid}-${idx}`"
+              type="button"
+              class="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+              @click="
+                requestAnalyzeTargetSeed(
+                  {
+                    kind: 'process',
+                    pid: proc.pid,
+                    name: proc.name,
+                    executable_path: proc.executable_path,
+                  },
+                  proc.executable_path || proc.name,
+                )
+              "
+            >
+              <div class="min-w-0">
+                <div class="truncate font-medium">{{ proc.name }}</div>
+                <div class="truncate font-mono text-[11px] text-muted-foreground">{{ proc.executable_path || proc.command_line || '—' }}</div>
+              </div>
+              <Badge variant="outline">PID {{ proc.pid }}</Badge>
+            </button>
+          </template>
+        </div>
+      </Card>
+    </div>
 
     <!-- Confirm dialog -->
     <div v-if="confirmDialog" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">

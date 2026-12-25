@@ -194,6 +194,58 @@ export interface ImmunizationState {
   active: boolean
 }
 
+export interface ImmunizationStateInfo {
+  state: ImmunizationState
+  state_path: string
+}
+
+export type TargetSeed =
+  | { kind: 'path'; path: string }
+  | { kind: 'shortcut'; path: string }
+  | { kind: 'process'; pid: number; name: string; executable_path: string | null }
+  | {
+      kind: 'installed_app'
+      registry_key: string
+      display_name: string
+      install_location: string | null
+    }
+
+export interface ShortcutRecord {
+  path: string
+  target_path: string | null
+  arguments: string | null
+  icon_location: string | null
+  signer: string | null
+  created_at: string | null
+  is_public_desktop: boolean
+}
+
+export interface InstalledAppRecord {
+  display_name: string
+  display_version: string | null
+  publisher: string | null
+  install_location: string | null
+  uninstall_string: string | null
+  registry_key: string
+  install_date: string | null
+}
+
+export interface ProcessRecord {
+  pid: number
+  parent_pid: number | null
+  name: string
+  executable_path: string | null
+  command_line: string | null
+  signer: string | null
+}
+
+export interface TargetCandidateList {
+  shortcuts: ShortcutRecord[]
+  installed_apps: InstalledAppRecord[]
+  processes: ProcessRecord[]
+  warnings: string[]
+}
+
 export interface TargetProfile {
   display_name: string
   product_name: string | null
@@ -280,4 +332,21 @@ export const PROTECTION_LABELS: Record<ProtectionReason, string> = {
   uncertain_identity: '证据不足，无法确认为目标软件',
   requires_official_uninstall_first: '建议优先调用官方卸载器',
   outside_allowed_scope: '超出允许清理路径范围',
+}
+
+export const VERIFY_STATUS_LABELS: Record<VerifyStatus, string> = {
+  removed: '已清除',
+  still_present: '仍然存在',
+  newly_appeared: '新出现/复活',
+  unverified: '未核验',
+  protected_kept: '受保护保留',
+}
+
+export const SOURCE_KIND_LABELS: Record<string, string> = {
+  update_task: '更新计划任务',
+  wmi_resurrection: 'WMI 复活订阅',
+  cache_installer: '缓存安装包/源头',
+  same_publisher_app: '同发布者软件',
+  shortcut_dropper: '快捷方式写入源',
+  service_updater: '更新服务',
 }
