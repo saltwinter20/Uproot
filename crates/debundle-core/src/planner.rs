@@ -123,7 +123,13 @@ pub fn build_plan(report: &ScanReport, opts: &PlanOptions) -> Result<CleanupPlan
     ordered.sort_by_key(|f| (f.kind.removal_phase(), f.id.clone()));
 
     let selected_ids: Vec<String> = ordered.iter().map(|f| f.id.clone()).collect();
-    let plan_hash = CleanupPlan::compute_hash(&report.report_hash, &selected_ids, &ordered);
+    let plan_hash = CleanupPlan::compute_hash(
+        &report.report_hash,
+        &selected_ids,
+        &ordered,
+        opts.run_uninstallers,
+        opts.create_restore_point,
+    );
 
     Ok(CleanupPlan {
         plan_id: Uuid::new_v4().to_string(),
@@ -139,10 +145,18 @@ pub fn build_plan(report: &ScanReport, opts: &PlanOptions) -> Result<CleanupPlan
 }
 
 pub fn verify_plan_integrity(plan: &CleanupPlan) -> Result<()> {
-    let expected =
-        CleanupPlan::compute_hash(&plan.scan_report_hash, &plan.selected_ids, &plan.items);
+    let expected = plan.recompute_hash();
     if expected != plan.plan_hash {
         anyhow::bail!("清理计划哈希校验失败（可能已被修改），拒绝执行");
+    }
+    if plan.selected_ids.len() != plan.items.len()
+        || plan
+            .selected_ids
+            .iter()
+            .zip(plan.items.iter())
+            .any(|(id, item)| id != &item.id)
+    {
+        anyhow::bail!("清理计划条目与选中编号不一致，拒绝执行");
     }
     Ok(())
 }

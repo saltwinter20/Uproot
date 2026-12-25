@@ -212,18 +212,39 @@ pub struct CleanupPlan {
 }
 
 impl CleanupPlan {
-    pub fn compute_hash(scan_report_hash: &str, selected_ids: &[String], items: &[Finding]) -> String {
+    pub fn compute_hash(
+        scan_report_hash: &str,
+        selected_ids: &[String],
+        items: &[Finding],
+        run_uninstallers: bool,
+        create_restore_point: bool,
+    ) -> String {
         let mut hasher = Sha256::new();
         hasher.update(scan_report_hash.as_bytes());
+        hasher.update(b"|uninstall=");
+        hasher.update([run_uninstallers as u8]);
+        hasher.update(b"|restore=");
+        hasher.update([create_restore_point as u8]);
         for id in selected_ids {
             hasher.update(id.as_bytes());
             hasher.update(b"|");
         }
-        for item in items {
-            hasher.update(item.fingerprint.as_bytes());
-            hasher.update(b";");
-        }
+        // Hash the complete serialized items so every executable/decision field
+        // (target, uninstall_cmd, removable, protection_reason, fingerprint, ...)
+        // is covered by the tamper-evident seal, not just the fingerprint.
+        let items_bytes = serde_json::to_vec(items).unwrap_or_default();
+        hasher.update(&items_bytes);
         hex::encode(hasher.finalize())
+    }
+
+    pub fn recompute_hash(&self) -> String {
+        Self::compute_hash(
+            &self.scan_report_hash,
+            &self.selected_ids,
+            &self.items,
+            self.run_uninstallers,
+            self.create_restore_point,
+        )
     }
 }
 

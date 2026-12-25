@@ -6,7 +6,7 @@ use debundle_core::immunize::{
 use debundle_core::model::{
     ActionStatus, ArtifactKind, Confidence, ImmunizationMode, ProtectionReason, VerifyStatus,
 };
-use debundle_core::planner::{build_plan, PlanOptions};
+use debundle_core::planner::{build_plan, verify_plan_integrity, PlanOptions};
 use debundle_core::platform::mock::MockSystemAdapter;
 use debundle_core::platform::SystemAdapter;
 use debundle_core::rules::RulePack;
@@ -97,6 +97,65 @@ fn test_planner_rejects_protected_and_tampered_reports() {
     assert!(tamper_err.to_string().contains("校验哈希"));
 }
 
+#[test]
+fn test_plan_integrity_covers_uninstall_cmd_and_options() {
+    let adapter = MockSystemAdapter::demo_qihoo_environment();
+    let pack = RulePack::default_qihoo_360().unwrap();
+    let report = scan_system(&adapter, &[pack]).unwrap();
+
+    // Tampering with uninstall_cmd must invalidate plan_hash.
+    let mut plan = build_plan(
+        &report,
+        &PlanOptions {
+            select_all_removable: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(verify_plan_integrity(&plan).is_ok());
+    let app = plan
+        .items
+        .iter_mut()
+        .find(|i| i.kind == ArtifactKind::InstalledApp)
+        .expect("InstalledApp finding missing");
+    app.uninstall_cmd = Some("cmd.exe /c calc.exe".to_string());
+    assert!(verify_plan_integrity(&plan).is_err());
+
+    // Tampering with run_uninstallers / create_restore_point must invalidate plan_hash.
+    let mut plan = build_plan(
+        &report,
+        &PlanOptions {
+            select_all_removable: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    plan.run_uninstallers = !plan.run_uninstallers;
+    assert!(verify_plan_integrity(&plan).is_err());
+
+    let mut plan = build_plan(
+        &report,
+        &PlanOptions {
+            select_all_removable: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    plan.create_restore_point = !plan.create_restore_point;
+    assert!(verify_plan_integrity(&plan).is_err());
+
+    // Tampering with removal/decision flags on an item must also fail.
+    let mut plan = build_plan(
+        &report,
+        &PlanOptions {
+            select_all_removable: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    plan.items[0].removable = false;
+    assert!(verify_plan_integrity(&plan).is_err());
+}
 
 #[test]
 fn test_planner_blocks_parent_dir_containing_protected_browser_data() {
@@ -186,7 +245,7 @@ fn test_full_lifecycle_execute_safemode_verify_and_restore() {
         &adapter,
         &rem_rep,
         &stage_dir,
-        "C:\\tools\\debundle.exe",
+        "C:\\tools\\debundle-cli.exe",
         true,
     )
     .unwrap();
