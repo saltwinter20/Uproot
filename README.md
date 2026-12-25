@@ -172,4 +172,6 @@ git push origin v0.2.0
 
 ## 许可证
 
-[MIT](LICENSE)
+本项目采用 [MIT License](LICENSE) 开源，你可以自由使用、修改、分发和商用，只需保留原始版权声明与许可声明。
+
+Copyright © 2026 saltwinter
