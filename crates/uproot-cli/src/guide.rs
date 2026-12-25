@@ -1,5 +1,6 @@
 use crate::{render, selection, util};
 use anyhow::Result;
+use std::path::{Path, PathBuf};
 use uproot_core::executor::{execute_plan, ExecuteOptions};
 use uproot_core::model::Finding;
 use uproot_core::planner::{build_plan, PlanOptions};
@@ -7,7 +8,6 @@ use uproot_core::platform::SystemAdapter;
 use uproot_core::report::write_json;
 use uproot_core::rules::RulePack;
 use uproot_core::scanner::scan_system;
-use std::path::{Path, PathBuf};
 
 const SCAN_OUT: &str = "uproot-scan.json";
 const PLAN_OUT: &str = "uproot-plan.json";

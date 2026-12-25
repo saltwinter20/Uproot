@@ -10,7 +10,9 @@ use crate::model::{
     ArtifactKind, Confidence, Evidence, EvidenceSource, Finding, ForensicEvent, ScanReport,
     ScanWarning,
 };
-use crate::platform::{CacheInstallerRecord, PathInspection, SearchHints, SystemAdapter, SystemSnapshot};
+use crate::platform::{
+    CacheInstallerRecord, PathInspection, SearchHints, SystemAdapter, SystemSnapshot,
+};
 use crate::rules::RulePack;
 use anyhow::Result;
 use chrono::Utc;
@@ -22,8 +24,12 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TargetSeed {
-    Path { path: String },
-    Shortcut { path: String },
+    Path {
+        path: String,
+    },
+    Shortcut {
+        path: String,
+    },
     Process {
         pid: u32,
         name: String,
@@ -108,7 +114,10 @@ impl PlanStrength {
 // ---------------------------------------------------------------------------
 
 fn norm_path(p: &str) -> String {
-    p.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    p.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
 }
 
 fn is_under(path: &str, root: &str) -> bool {
@@ -118,15 +127,15 @@ fn is_under(path: &str, root: &str) -> bool {
 }
 
 fn win_file_name(p: &str) -> Option<&str> {
-    p.trim_end_matches(|c| c == '\\' || c == '/')
-        .rsplit(|c| c == '\\' || c == '/')
+    p.trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
         .next()
         .filter(|s| !s.is_empty())
 }
 
 fn win_parent(p: &str) -> Option<String> {
-    let trimmed = p.trim_end_matches(|c| c == '\\' || c == '/');
-    let (parent, _) = trimmed.rsplit_once(|c| c == '\\' || c == '/')?;
+    let trimmed = p.trim_end_matches(['\\', '/']);
+    let (parent, _) = trimmed.rsplit_once(['\\', '/'])?;
     if parent.is_empty() {
         None
     } else if parent.ends_with(':') {
@@ -144,7 +153,7 @@ fn stem_of(name: &str) -> &str {
 }
 
 fn path_depth(p: &str) -> usize {
-    p.split(|c| c == '\\' || c == '/')
+    p.split(['\\', '/'])
         .filter(|part| !part.trim().is_empty())
         .count()
 }
@@ -183,7 +192,7 @@ fn is_unsafe_root(p: &str) -> bool {
 }
 
 fn choose_install_root(parent: &str) -> String {
-    let p = parent.trim_end_matches(|c| c == '\\' || c == '/');
+    let p = parent.trim_end_matches(['\\', '/']);
     let base = win_file_name(p).unwrap_or("").to_lowercase();
     if matches!(
         base.as_str(),
@@ -200,14 +209,76 @@ fn choose_install_root(parent: &str) -> String {
 
 fn tokens_from(corpus: &str) -> Vec<String> {
     const STOP: &[&str] = &[
-        "exe", "dll", "sys", "bin", "app", "application", "program", "programs", "data",
-        "local", "roaming", "users", "windows", "system32", "programdata", "desktop",
-        "downloads", "temp", "setup", "installer", "install", "update", "updater", "launcher",
-        "helper", "service", "tool", "tools", "toolbox", "uninst", "uninstall", "microsoft",
-        "corporation", "software", "ltd", "limited", "inc", "the", "and", "for", "with", "new",
-        "current", "version", "http", "https", "www", "com", "net", "org", "cn", "example", "ads",
-        "promo", "src", "code", "works", "box", "not", "nots", "工具箱", "软件", "助手", "浏览器",
-        "安全", "清理", "工具", "导航", "极速", "推广",
+        "exe",
+        "dll",
+        "sys",
+        "bin",
+        "app",
+        "application",
+        "program",
+        "programs",
+        "data",
+        "local",
+        "roaming",
+        "users",
+        "windows",
+        "system32",
+        "programdata",
+        "desktop",
+        "downloads",
+        "temp",
+        "setup",
+        "installer",
+        "install",
+        "update",
+        "updater",
+        "launcher",
+        "helper",
+        "service",
+        "tool",
+        "tools",
+        "toolbox",
+        "uninst",
+        "uninstall",
+        "microsoft",
+        "corporation",
+        "software",
+        "ltd",
+        "limited",
+        "inc",
+        "the",
+        "and",
+        "for",
+        "with",
+        "new",
+        "current",
+        "version",
+        "http",
+        "https",
+        "www",
+        "com",
+        "net",
+        "org",
+        "cn",
+        "example",
+        "ads",
+        "promo",
+        "src",
+        "code",
+        "works",
+        "box",
+        "not",
+        "nots",
+        "工具箱",
+        "软件",
+        "助手",
+        "浏览器",
+        "安全",
+        "清理",
+        "工具",
+        "导航",
+        "极速",
+        "推广",
     ];
     let mut out: Vec<String> = Vec::new();
     let mut token = String::new();
@@ -215,8 +286,7 @@ fn tokens_from(corpus: &str) -> Vec<String> {
         if !token.is_empty() {
             let t = token.to_lowercase();
             let char_len = t.chars().count();
-            if char_len >= 3
-                && char_len <= 24
+            if (3..=24).contains(&char_len)
                 && !STOP.contains(&t.as_str())
                 && !out.contains(&t)
                 && !t.chars().all(|c| c.is_ascii_digit())
@@ -241,7 +311,7 @@ fn tokens_from(corpus: &str) -> Vec<String> {
 fn url_host(u: &str) -> Option<String> {
     let after = u.split("://").nth(1)?;
     let host = after
-        .split(|c| c == '/' || c == '?' || c == '#')
+        .split(['/', '?', '#'])
         .next()?
         .trim()
         .trim_start_matches("www.")
@@ -274,17 +344,22 @@ fn add_url(profile: &mut TargetProfile, url: &str) {
 // ---------------------------------------------------------------------------
 
 fn apply_inspection(profile: &mut TargetProfile, insp: &PathInspection) {
-    if !insp.input_path.is_empty() && !profile.seed_paths.iter().any(|p| p.eq_ignore_ascii_case(&insp.input_path)) {
+    if !insp.input_path.is_empty()
+        && !profile
+            .seed_paths
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&insp.input_path))
+    {
         profile.seed_paths.push(insp.input_path.clone());
     }
 
     if let Some(fname) = &insp.file_name {
         if !fname.trim().is_empty() {
             let low = fname.to_lowercase();
-            if low.ends_with(".exe") || low.ends_with(".sys") || low.ends_with(".dll") {
-                if !profile.exe_names.contains(&low) {
-                    profile.exe_names.push(low);
-                }
+            if (low.ends_with(".exe") || low.ends_with(".sys") || low.ends_with(".dll"))
+                && !profile.exe_names.contains(&low)
+            {
+                profile.exe_names.push(low);
             }
             if profile.display_name.is_empty() {
                 profile.display_name = stem_of(fname).to_string();
@@ -342,7 +417,11 @@ fn apply_inspection(profile: &mut TargetProfile, insp: &PathInspection) {
         if low.starts_with("http://") || low.starts_with("https://") {
             add_url(profile, target);
         } else if low.ends_with(".exe") || low.ends_with(".sys") || low.ends_with(".dll") {
-            if !profile.exe_paths.iter().any(|e| e.eq_ignore_ascii_case(target)) {
+            if !profile
+                .exe_paths
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(target))
+            {
                 profile.exe_paths.push(target.clone());
             }
             if let Some(name) = win_file_name(target) {
@@ -352,10 +431,7 @@ fn apply_inspection(profile: &mut TargetProfile, insp: &PathInspection) {
                 }
             }
             if profile.install_root.is_none() {
-                let parent = insp
-                    .parent_dir
-                    .clone()
-                    .or_else(|| win_parent(target));
+                let parent = insp.parent_dir.clone().or_else(|| win_parent(target));
                 if let Some(parent) = parent {
                     if !is_unsafe_root(&parent) {
                         profile.install_root = Some(choose_install_root(&parent));
@@ -390,19 +466,23 @@ fn apply_inspection(profile: &mut TargetProfile, insp: &PathInspection) {
         }
     }
 
-    if insp.is_dir && profile.install_root.is_none() {
-        if !is_unsafe_root(&insp.input_path) {
-            profile.install_root = Some(insp.input_path.trim_end_matches(['\\', '/']).to_string());
-        }
+    if insp.is_dir && profile.install_root.is_none() && !is_unsafe_root(&insp.input_path) {
+        profile.install_root = Some(insp.input_path.trim_end_matches(['\\', '/']).to_string());
     }
 
     let input_low = insp.input_path.to_lowercase();
     if insp.is_file
         && !input_low.ends_with(".lnk")
         && !input_low.ends_with(".url")
-        && (input_low.ends_with(".exe") || input_low.ends_with(".sys") || input_low.ends_with(".dll"))
+        && (input_low.ends_with(".exe")
+            || input_low.ends_with(".sys")
+            || input_low.ends_with(".dll"))
     {
-        if !profile.exe_paths.iter().any(|e| e.eq_ignore_ascii_case(&insp.input_path)) {
+        if !profile
+            .exe_paths
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(&insp.input_path))
+        {
             profile.exe_paths.push(insp.input_path.clone());
         }
         if let Some(name) = win_file_name(&insp.input_path) {
@@ -473,11 +553,18 @@ fn finalize_profile(profile: &mut TargetProfile) {
     }
 }
 
+type ProfileBuildOutput = (
+    TargetProfile,
+    Option<PathInspection>,
+    Vec<TargetCandidate>,
+    Vec<String>,
+);
+
 fn build_profile(
     adapter: &dyn SystemAdapter,
     snapshot: &SystemSnapshot,
     seed: &TargetSeed,
-) -> Result<(TargetProfile, Option<PathInspection>, Vec<TargetCandidate>, Vec<String>)> {
+) -> Result<ProfileBuildOutput> {
     let mut profile = TargetProfile::default();
     let mut notes: Vec<String> = Vec::new();
     let mut inspection: Option<PathInspection> = None;
@@ -550,15 +637,25 @@ fn build_profile(
         {
             score += 100;
         }
-        if let (Some(root), Some(loc)) = (profile.install_root.as_deref(), app.install_location.as_deref()) {
-            if !loc.trim().is_empty() && !is_unsafe_root(root) && (is_under(loc, root) || is_under(root, loc)) {
+        if let (Some(root), Some(loc)) = (
+            profile.install_root.as_deref(),
+            app.install_location.as_deref(),
+        ) {
+            if !loc.trim().is_empty()
+                && !is_unsafe_root(root)
+                && (is_under(loc, root) || is_under(root, loc))
+            {
                 score += 80;
             }
         }
-        if !profile.display_name.is_empty() && app.display_name.eq_ignore_ascii_case(&profile.display_name) {
+        if !profile.display_name.is_empty()
+            && app.display_name.eq_ignore_ascii_case(&profile.display_name)
+        {
             score += 60;
         }
-        if let (Some(company), Some(publisher)) = (profile.company_name.as_deref(), app.publisher.as_deref()) {
+        if let (Some(company), Some(publisher)) =
+            (profile.company_name.as_deref(), app.publisher.as_deref())
+        {
             if !company.is_empty() && publisher.to_lowercase().contains(&company.to_lowercase()) {
                 score += 15;
             }
@@ -568,14 +665,15 @@ fn build_profile(
             best_app_idx = Some(idx);
         }
     }
-    if let Some(idx) = best_app_idx {
-        let app = &snapshot.installed_apps[idx];
+    if let Some(app) = best_app_idx.and_then(|idx| snapshot.installed_apps.get(idx)) {
         if !profile
             .installed_registry_keys
             .iter()
             .any(|k| k.eq_ignore_ascii_case(&app.registry_key))
         {
-            profile.installed_registry_keys.push(app.registry_key.clone());
+            profile
+                .installed_registry_keys
+                .push(app.registry_key.clone());
         }
         if profile.install_root.is_none() {
             if let Some(loc) = &app.install_location {
@@ -619,7 +717,10 @@ fn build_profile(
     }
     if !profile.url_hosts.is_empty() {
         conf += 10;
-        identity_evidence.push(format!("识别到推广 URL 域名: {}", profile.url_hosts.join(", ")));
+        identity_evidence.push(format!(
+            "识别到推广 URL 域名: {}",
+            profile.url_hosts.join(", ")
+        ));
     }
     profile.identity_confidence = conf.min(100);
     profile.identity_evidence = identity_evidence;
@@ -631,7 +732,10 @@ fn build_profile(
                 .to_string(),
         );
     } else if is_unsafe_root(profile.install_root.as_deref().unwrap_or("")) {
-        notes.push("安装目录范围过大（如 Program Files / AppData 根目录），已限制为仅处理明确匹配项。".to_string());
+        notes.push(
+            "安装目录范围过大（如 Program Files / AppData 根目录），已限制为仅处理明确匹配项。"
+                .to_string(),
+        );
     }
 
     if profile.signer_subject.is_none() {
@@ -654,7 +758,10 @@ fn build_profile(
         {
             continue;
         }
-        if let (Some(root), Some(loc)) = (profile.install_root.as_deref(), app.install_location.as_deref()) {
+        if let (Some(root), Some(loc)) = (
+            profile.install_root.as_deref(),
+            app.install_location.as_deref(),
+        ) {
             if !is_unsafe_root(root) && (is_under(loc, root) || is_under(root, loc)) {
                 continue;
             }
@@ -681,7 +788,9 @@ fn build_profile(
                 label: app.display_name.clone(),
                 detail: format!(
                     "{} · {} · {}",
-                    app.publisher.clone().unwrap_or_else(|| "未知发布者".to_string()),
+                    app.publisher
+                        .clone()
+                        .unwrap_or_else(|| "未知发布者".to_string()),
                     app.install_location
                         .clone()
                         .unwrap_or_else(|| "位置未知".to_string()),
@@ -698,10 +807,7 @@ fn build_profile(
 // Finding collection
 // ---------------------------------------------------------------------------
 
-fn push_finding(
-    findings: &mut Vec<Finding>,
-    seq: &mut usize,
-    profile: &TargetProfile,
+struct TargetFindingDraft {
     kind: ArtifactKind,
     target: String,
     display_name: String,
@@ -712,8 +818,16 @@ fn push_finding(
     likely_needs_safemode: bool,
     parent_folder: Option<String>,
     extra: serde_json::Value,
+}
+
+fn push_finding(
+    findings: &mut Vec<Finding>,
+    seq: &mut usize,
+    profile: &TargetProfile,
+    draft: TargetFindingDraft,
 ) {
-    let score: u8 = evidence
+    let score: u8 = draft
+        .evidence
         .iter()
         .map(|e| e.weight as u16)
         .sum::<u16>()
@@ -733,26 +847,27 @@ fn push_finding(
     let removable = protection_reason.is_none();
     *seq += 1;
     let id = format!("target-{:04}", *seq);
-    let fingerprint = Finding::compute_fingerprint(kind, &target, signer.as_deref());
+    let fingerprint =
+        Finding::compute_fingerprint(draft.kind, &draft.target, draft.signer.as_deref());
     findings.push(Finding {
         id,
         rule_pack_id: "generic-target".to_string(),
         product_id: profile.product_name.clone(),
         product_name: profile.display_name.clone(),
-        kind,
-        target,
-        display_name,
-        uninstall_cmd,
-        signer,
+        kind: draft.kind,
+        target: draft.target,
+        display_name: draft.display_name,
+        uninstall_cmd: draft.uninstall_cmd,
+        signer: draft.signer,
         confidence,
         score,
-        evidence,
+        evidence: draft.evidence,
         removable,
         protection_reason,
-        requires_admin,
-        likely_needs_safemode,
-        parent_folder,
-        extra,
+        requires_admin: draft.requires_admin,
+        likely_needs_safemode: draft.likely_needs_safemode,
+        parent_folder: draft.parent_folder,
+        extra: draft.extra,
         fingerprint,
     });
 }
@@ -773,24 +888,24 @@ fn collect_target_findings(
         .as_deref()
         .map(norm_path)
         .filter(|r| !r.is_empty() && !is_unsafe_root(r));
-    let exe_names: Vec<String> = profile
-        .exe_names
-        .iter()
-        .map(|s| s.to_lowercase())
-        .collect();
-    let exe_paths: Vec<String> = profile
-        .exe_paths
-        .iter()
-        .map(|s| norm_path(s))
-        .collect();
+    let exe_names: Vec<String> = profile.exe_names.iter().map(|s| s.to_lowercase()).collect();
+    let exe_paths: Vec<String> = profile.exe_paths.iter().map(|s| norm_path(s)).collect();
     let tokens: Vec<String> = profile
         .tokens
         .iter()
         .map(|s| s.to_lowercase())
         .filter(|t| t.chars().count() >= 3)
         .collect();
-    let company_low = profile.company_name.as_deref().map(|s| s.to_lowercase()).filter(|s| !s.is_empty());
-    let signer_low = profile.signer_subject.as_deref().map(|s| s.to_lowercase()).filter(|s| !s.is_empty());
+    let company_low = profile
+        .company_name
+        .as_deref()
+        .map(|s| s.to_lowercase())
+        .filter(|s| !s.is_empty());
+    let signer_low = profile
+        .signer_subject
+        .as_deref()
+        .map(|s| s.to_lowercase())
+        .filter(|s| !s.is_empty());
 
     let path_in_scope = |path: &str| -> bool {
         root_low
@@ -850,7 +965,9 @@ fn collect_target_findings(
             }
         }
         if !profile.display_name.is_empty()
-            && app.display_name.eq_ignore_ascii_case(profile.display_name.as_str())
+            && app
+                .display_name
+                .eq_ignore_ascii_case(profile.display_name.as_str())
         {
             ev.push(Evidence {
                 source: EvidenceSource::ProductNameMatch,
@@ -876,21 +993,23 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::InstalledApp,
-                target,
-                display,
-                app.uninstall_string.clone(),
-                app.publisher.clone(),
-                ev,
-                requires_admin,
-                false,
-                app.install_location.clone(),
-                json!({
-                    "install_location": app.install_location,
-                    "version": app.display_version,
-                    "install_date": app.install_date,
-                    "source_candidate": false,
-                }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::InstalledApp,
+                    target,
+                    display_name: display,
+                    uninstall_cmd: app.uninstall_string.clone(),
+                    signer: app.publisher.clone(),
+                    evidence: ev,
+                    requires_admin,
+                    likely_needs_safemode: false,
+                    parent_folder: app.install_location.clone(),
+                    extra: json!({
+                        "install_location": app.install_location,
+                        "version": app.display_version,
+                        "install_date": app.install_date,
+                        "source_candidate": false,
+                    }),
+                },
             );
         }
     }
@@ -905,13 +1024,19 @@ fn collect_target_findings(
                 detail: format!("进程路径匹配目标: {exe}"),
                 weight: 60,
             });
-        } else if exe.is_empty() && exe_names.iter().any(|n| n.eq_ignore_ascii_case(&proc_rec.name)) {
+        } else if exe.is_empty()
+            && exe_names
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(&proc_rec.name))
+        {
             ev.push(Evidence {
                 source: EvidenceSource::ProductNameMatch,
                 detail: format!("进程名匹配目标: {}", proc_rec.name),
                 weight: 50,
             });
-        } else if exe_names.iter().any(|n| n.eq_ignore_ascii_case(&proc_rec.name))
+        } else if exe_names
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(&proc_rec.name))
             && signer_match(proc_rec.signer.as_deref())
         {
             ev.push(Evidence {
@@ -933,20 +1058,22 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::Process,
-                target,
-                format!("{} (PID {})", proc_rec.name, proc_rec.pid),
-                None,
-                proc_rec.signer.clone(),
-                ev,
-                true,
-                false,
-                None,
-                json!({
-                    "pid": proc_rec.pid,
-                    "parent_pid": proc_rec.parent_pid,
-                    "command_line": proc_rec.command_line,
-                }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::Process,
+                    target,
+                    display_name: format!("{} (PID {})", proc_rec.name, proc_rec.pid),
+                    uninstall_cmd: None,
+                    signer: proc_rec.signer.clone(),
+                    evidence: ev,
+                    requires_admin: true,
+                    likely_needs_safemode: false,
+                    parent_folder: None,
+                    extra: json!({
+                        "pid": proc_rec.pid,
+                        "parent_pid": proc_rec.parent_pid,
+                        "command_line": proc_rec.command_line,
+                    }),
+                },
             );
         }
     }
@@ -962,7 +1089,9 @@ fn collect_target_findings(
                 weight: 60,
             });
         }
-        if (token_in(&svc.name) || token_in(&svc.display_name)) && signer_match(svc.signer.as_deref()) {
+        if (token_in(&svc.name) || token_in(&svc.display_name))
+            && signer_match(svc.signer.as_deref())
+        {
             ev.push(Evidence {
                 source: EvidenceSource::AuthenticodePublisher,
                 detail: format!("服务名称与签名匹配: {}", svc.name),
@@ -978,20 +1107,22 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::Service,
-                target,
-                format!("{} ({})", svc.display_name, svc.name),
-                None,
-                svc.signer.clone(),
-                ev,
-                true,
-                true,
-                None,
-                json!({
-                    "state": svc.state,
-                    "start_mode": svc.start_mode,
-                    "path_name": svc.path_name,
-                }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::Service,
+                    target,
+                    display_name: format!("{} ({})", svc.display_name, svc.name),
+                    uninstall_cmd: None,
+                    signer: svc.signer.clone(),
+                    evidence: ev,
+                    requires_admin: true,
+                    likely_needs_safemode: true,
+                    parent_folder: None,
+                    extra: json!({
+                        "state": svc.state,
+                        "start_mode": svc.start_mode,
+                        "path_name": svc.path_name,
+                    }),
+                },
             );
         }
     }
@@ -1008,7 +1139,10 @@ fn collect_target_findings(
                 detail: format!("驱动路径位于目标范围: {path}"),
                 weight: 60,
             });
-        } else if exe_names.iter().any(|n| n == &name_with_sys || n == &name_low) {
+        } else if exe_names
+            .iter()
+            .any(|n| n == &name_with_sys || n == &name_low)
+        {
             ev.push(Evidence {
                 source: EvidenceSource::ExactServiceOrDriverName,
                 detail: format!("驱动文件名匹配目标: {}", drv.name),
@@ -1031,20 +1165,22 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::Driver,
-                target,
-                format!("{} ({})", drv.display_name, drv.name),
-                None,
-                drv.signer.clone(),
-                ev,
-                true,
-                true,
-                None,
-                json!({
-                    "state": drv.state,
-                    "start_mode": drv.start_mode,
-                    "path_name": drv.path_name,
-                }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::Driver,
+                    target,
+                    display_name: format!("{} ({})", drv.display_name, drv.name),
+                    uninstall_cmd: None,
+                    signer: drv.signer.clone(),
+                    evidence: ev,
+                    requires_admin: true,
+                    likely_needs_safemode: true,
+                    parent_folder: None,
+                    extra: json!({
+                        "state": drv.state,
+                        "start_mode": drv.start_mode,
+                        "path_name": drv.path_name,
+                    }),
+                },
             );
         }
     }
@@ -1085,20 +1221,22 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::ScheduledTask,
-                target,
-                full_name.clone(),
-                None,
-                task.author.clone(),
-                ev,
-                true,
-                false,
-                None,
-                json!({
-                    "state": task.state,
-                    "actions": task.actions,
-                    "source_candidate": false,
-                }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::ScheduledTask,
+                    target,
+                    display_name: full_name.clone(),
+                    uninstall_cmd: None,
+                    signer: task.author.clone(),
+                    evidence: ev,
+                    requires_admin: true,
+                    likely_needs_safemode: false,
+                    parent_folder: None,
+                    extra: json!({
+                        "state": task.state,
+                        "actions": task.actions,
+                        "source_candidate": false,
+                    }),
+                },
             );
         }
         let lower_combined = combined.to_lowercase();
@@ -1111,7 +1249,8 @@ fn collect_target_findings(
             source_candidates.push(SourceCandidate {
                 kind: "update_task".to_string(),
                 target: full_name,
-                reason: "计划任务引用目标更新器/安装器，可能在清理后重建快捷方式或重新安装".to_string(),
+                reason: "计划任务引用目标更新器/安装器，可能在清理后重建快捷方式或重新安装"
+                    .to_string(),
                 confidence: 70,
                 in_standard_plan: true,
             });
@@ -1146,16 +1285,19 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::RunKey,
-                target,
-                rk.value_name.clone(),
-                None,
-                None,
-                ev,
-                upper.starts_with("HKLM") || upper.starts_with("HKEY_LOCAL_MACHINE"),
-                false,
-                None,
-                json!({ "value_data": rk.value_data }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::RunKey,
+                    target,
+                    display_name: rk.value_name.clone(),
+                    uninstall_cmd: None,
+                    signer: None,
+                    evidence: ev,
+                    requires_admin: upper.starts_with("HKLM")
+                        || upper.starts_with("HKEY_LOCAL_MACHINE"),
+                    likely_needs_safemode: false,
+                    parent_folder: None,
+                    extra: json!({ "value_data": rk.value_data }),
+                },
             );
         }
     }
@@ -1199,19 +1341,21 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::StartupFile,
-                target,
-                sf.path.clone(),
-                None,
-                sf.signer.clone(),
-                ev,
-                sf.path.to_lowercase().contains("\\programdata\\"),
-                false,
-                None,
-                json!({
-                    "target_path": sf.target_path,
-                    "arguments": sf.arguments,
-                }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::StartupFile,
+                    target,
+                    display_name: sf.path.clone(),
+                    uninstall_cmd: None,
+                    signer: sf.signer.clone(),
+                    evidence: ev,
+                    requires_admin: sf.path.to_lowercase().contains("\\programdata\\"),
+                    likely_needs_safemode: false,
+                    parent_folder: None,
+                    extra: json!({
+                        "target_path": sf.target_path,
+                        "arguments": sf.arguments,
+                    }),
+                },
             );
         }
     }
@@ -1246,21 +1390,23 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::WmiSubscription,
-                target,
-                format!("{} -> {}", wmi.name, wmi.consumer_command),
-                None,
-                None,
-                ev,
-                true,
-                false,
-                None,
-                json!({
-                    "filter_query": wmi.filter_query,
-                    "consumer_name": wmi.consumer_name,
-                    "consumer_command": wmi.consumer_command,
-                    "source_candidate": strong,
-                }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::WmiSubscription,
+                    target,
+                    display_name: format!("{} -> {}", wmi.name, wmi.consumer_command),
+                    uninstall_cmd: None,
+                    signer: None,
+                    evidence: ev,
+                    requires_admin: true,
+                    likely_needs_safemode: false,
+                    parent_folder: None,
+                    extra: json!({
+                        "filter_query": wmi.filter_query,
+                        "consumer_name": wmi.consumer_name,
+                        "consumer_command": wmi.consumer_command,
+                        "source_candidate": strong,
+                    }),
+                },
             );
         }
         if strong {
@@ -1308,16 +1454,18 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::ComOrShellExtension,
-                target,
-                com.name.clone(),
-                None,
-                com.signer.clone(),
-                ev,
-                com.clsid_or_key.to_uppercase().starts_with("HKLM"),
-                false,
-                None,
-                json!({ "binary_path": com.binary_path }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::ComOrShellExtension,
+                    target,
+                    display_name: com.name.clone(),
+                    uninstall_cmd: None,
+                    signer: com.signer.clone(),
+                    evidence: ev,
+                    requires_admin: com.clsid_or_key.to_uppercase().starts_with("HKLM"),
+                    likely_needs_safemode: false,
+                    parent_folder: None,
+                    extra: json!({ "binary_path": com.binary_path }),
+                },
             );
         }
     }
@@ -1342,7 +1490,11 @@ fn collect_target_findings(
         let target_url = target.starts_with("http://") || target.starts_with("https://");
         if target_url {
             if let Some(host) = url_host(target) {
-                if profile.url_hosts.iter().any(|h| h.eq_ignore_ascii_case(&host)) {
+                if profile
+                    .url_hosts
+                    .iter()
+                    .any(|h| h.eq_ignore_ascii_case(&host))
+                {
                     ev.push(Evidence {
                         source: EvidenceSource::ShortcutAdUrlMatch,
                         detail: format!("快捷方式命中目标 URL 域名: {host}"),
@@ -1403,23 +1555,23 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::Shortcut,
-                target_key,
-                win_file_name(&sc.path)
-                    .unwrap_or(&sc.path)
-                    .to_string(),
-                None,
-                sc.signer.clone(),
-                ev,
-                sc.is_public_desktop,
-                false,
-                None,
-                json!({
-                    "target_path": sc.target_path,
-                    "arguments": sc.arguments,
-                    "created_at": sc.created_at,
-                    "is_public_desktop": sc.is_public_desktop,
-                }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::Shortcut,
+                    target: target_key,
+                    display_name: win_file_name(&sc.path).unwrap_or(&sc.path).to_string(),
+                    uninstall_cmd: None,
+                    signer: sc.signer.clone(),
+                    evidence: ev,
+                    requires_admin: sc.is_public_desktop,
+                    likely_needs_safemode: false,
+                    parent_folder: None,
+                    extra: json!({
+                        "target_path": sc.target_path,
+                        "arguments": sc.arguments,
+                        "created_at": sc.created_at,
+                        "is_public_desktop": sc.is_public_desktop,
+                    }),
+                },
             );
         }
     }
@@ -1464,19 +1616,22 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::ProgramDirectory,
-                target,
-                dir.path.clone(),
-                None,
-                dir.sample_signer.clone(),
-                ev,
-                low.contains("\\program files") || low.contains("\\programdata"),
-                false,
-                None,
-                json!({
-                    "size_bytes": dir.size_bytes,
-                    "has_uninstaller": has_uninstaller,
-                }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::ProgramDirectory,
+                    target,
+                    display_name: dir.path.clone(),
+                    uninstall_cmd: None,
+                    signer: dir.sample_signer.clone(),
+                    evidence: ev,
+                    requires_admin: low.contains("\\program files")
+                        || low.contains("\\programdata"),
+                    likely_needs_safemode: false,
+                    parent_folder: None,
+                    extra: json!({
+                        "size_bytes": dir.size_bytes,
+                        "has_uninstaller": has_uninstaller,
+                    }),
+                },
             );
         }
     }
@@ -1499,23 +1654,26 @@ fn collect_target_findings(
                         &mut findings,
                         &mut seq,
                         profile,
-                        ArtifactKind::ProgramDirectory,
-                        target.clone(),
-                        target,
-                        None,
-                        None,
-                        vec![Evidence {
-                            source: EvidenceSource::KnownInstallDirectory,
-                            detail: "目标安装目录".to_string(),
-                            weight: 60,
-                        }],
-                        low.contains("\\program files") || low.contains("\\programdata"),
-                        false,
-                        None,
-                        json!({
-                            "size_bytes": null,
-                            "has_uninstaller": has_uninstaller,
-                        }),
+                        TargetFindingDraft {
+                            kind: ArtifactKind::ProgramDirectory,
+                            target: target.clone(),
+                            display_name: target,
+                            uninstall_cmd: None,
+                            signer: None,
+                            evidence: vec![Evidence {
+                                source: EvidenceSource::KnownInstallDirectory,
+                                detail: "目标安装目录".to_string(),
+                                weight: 60,
+                            }],
+                            requires_admin: low.contains("\\program files")
+                                || low.contains("\\programdata"),
+                            likely_needs_safemode: false,
+                            parent_folder: None,
+                            extra: json!({
+                                "size_bytes": null,
+                                "has_uninstaller": has_uninstaller,
+                            }),
+                        },
                     );
                 }
             }
@@ -1529,8 +1687,9 @@ fn collect_target_findings(
         signer_subject: profile.signer_subject.clone(),
         signer_thumbprint: profile.signer_thumbprint.clone(),
     };
-    let mut cache_candidates: Vec<CacheInstallerRecord> =
-        adapter.find_installer_candidates(&hints).unwrap_or_default();
+    let mut cache_candidates: Vec<CacheInstallerRecord> = adapter
+        .find_installer_candidates(&hints)
+        .unwrap_or_default();
     for c in &snapshot.cache_installers {
         if !cache_candidates
             .iter()
@@ -1567,19 +1726,21 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::CacheInstaller,
-                target.clone(),
-                c.filename.clone(),
-                None,
-                c.signer.clone(),
-                ev,
-                c.path.to_lowercase().contains("\\programdata\\"),
-                false,
-                None,
-                json!({
-                    "size_bytes": c.size_bytes,
-                    "source_candidate": true,
-                }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::CacheInstaller,
+                    target: target.clone(),
+                    display_name: c.filename.clone(),
+                    uninstall_cmd: None,
+                    signer: c.signer.clone(),
+                    evidence: ev,
+                    requires_admin: c.path.to_lowercase().contains("\\programdata\\"),
+                    likely_needs_safemode: false,
+                    parent_folder: None,
+                    extra: json!({
+                        "size_bytes": c.size_bytes,
+                        "source_candidate": true,
+                    }),
+                },
             );
             source_candidates.push(SourceCandidate {
                 kind: "cache_installer".to_string(),
@@ -1615,20 +1776,23 @@ fn collect_target_findings(
                 &mut findings,
                 &mut seq,
                 profile,
-                ArtifactKind::RegistryLeftover,
-                target,
-                reg.key_path.clone(),
-                None,
-                None,
-                vec![Evidence {
-                    source: EvidenceSource::ProductNameMatch,
-                    detail: format!("注册表键名包含目标标识: {}", reg.key_path),
-                    weight: 45,
-                }],
-                upper.starts_with("HKLM") || upper.starts_with("HKEY_LOCAL_MACHINE"),
-                false,
-                None,
-                json!({ "values": reg.value_summary }),
+                TargetFindingDraft {
+                    kind: ArtifactKind::RegistryLeftover,
+                    target,
+                    display_name: reg.key_path.clone(),
+                    uninstall_cmd: None,
+                    signer: None,
+                    evidence: vec![Evidence {
+                        source: EvidenceSource::ProductNameMatch,
+                        detail: format!("注册表键名包含目标标识: {}", reg.key_path),
+                        weight: 45,
+                    }],
+                    requires_admin: upper.starts_with("HKLM")
+                        || upper.starts_with("HKEY_LOCAL_MACHINE"),
+                    likely_needs_safemode: false,
+                    parent_folder: None,
+                    extra: json!({ "values": reg.value_summary }),
+                },
             );
         }
     }
@@ -1652,24 +1816,24 @@ fn collect_target_findings(
                     }
                 }
                 let publisher = app.publisher.as_deref().unwrap_or("").to_lowercase();
-                if !publisher.is_empty() && publisher.contains(company) {
-                    if !source_candidates
+                if !publisher.is_empty()
+                    && publisher.contains(company)
+                    && !source_candidates
                         .iter()
                         .any(|c| c.target.eq_ignore_ascii_case(&app.display_name))
-                    {
-                        source_candidates.push(SourceCandidate {
-                            kind: "same_publisher_app".to_string(),
-                            target: app.display_name.clone(),
-                            reason: format!(
-                                "同发布者软件（{}），安装目录独立，默认不清理；如怀疑是捆绑源头可单独分析该程序",
-                                app.install_location
-                                    .clone()
-                                    .unwrap_or_else(|| "位置未知".to_string())
-                            ),
-                            confidence: 40,
-                            in_standard_plan: false,
-                        });
-                    }
+                {
+                    source_candidates.push(SourceCandidate {
+                        kind: "same_publisher_app".to_string(),
+                        target: app.display_name.clone(),
+                        reason: format!(
+                            "同发布者软件（{}），安装目录独立，默认不清理；如怀疑是捆绑源头可单独分析该程序",
+                            app.install_location
+                                .clone()
+                                .unwrap_or_else(|| "位置未知".to_string())
+                        ),
+                        confidence: 40,
+                        in_standard_plan: false,
+                    });
                 }
             }
         }
@@ -1754,16 +1918,12 @@ pub fn scan_target(adapter: &dyn SystemAdapter, profile: &TargetProfile) -> Resu
             .unwrap_or(false),
         _ => false,
     };
-    let (findings, _sources) =
-        collect_target_findings(adapter, &snapshot, profile, root_exists)?;
+    let (findings, _sources) = collect_target_findings(adapter, &snapshot, profile, root_exists)?;
     Ok(build_scan_report(&snapshot, findings, raw_warnings))
 }
 
 /// Select default finding IDs for the chosen cleanup strength.
-pub fn default_selection_for_strength(
-    report: &ScanReport,
-    strength: PlanStrength,
-) -> Vec<String> {
+pub fn default_selection_for_strength(report: &ScanReport, strength: PlanStrength) -> Vec<String> {
     report
         .findings
         .iter()
@@ -1778,9 +1938,8 @@ pub fn default_selection_for_strength(
             ),
             PlanStrength::Standard => {
                 f.kind != ArtifactKind::RegistryLeftover
-                    && !(f.kind == ArtifactKind::CacheInstaller
-                        && !f
-                            .extra
+                    && (f.kind != ArtifactKind::CacheInstaller
+                        || f.extra
                             .get("source_candidate")
                             .and_then(|v| v.as_bool())
                             .unwrap_or(false))
@@ -1822,7 +1981,10 @@ pub fn classify_target_events(events: &mut [ForensicEvent], profile: &TargetProf
                 hit = true;
             }
         }
-        if exe_names.iter().any(|n| !n.is_empty() && low.contains(n.as_str())) {
+        if exe_names
+            .iter()
+            .any(|n| !n.is_empty() && low.contains(n.as_str()))
+        {
             hit = true;
         }
         if profile

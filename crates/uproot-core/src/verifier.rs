@@ -26,9 +26,7 @@ pub fn verify_after_removal(prev: &RemoveReport, fresh: &ScanReport) -> VerifyRe
     for outcome in &prev.outcomes {
         if !matches!(
             outcome.status,
-            ActionStatus::Succeeded
-                | ActionStatus::AlreadyGone
-                | ActionStatus::DeferredToSafeMode
+            ActionStatus::Succeeded | ActionStatus::AlreadyGone | ActionStatus::DeferredToSafeMode
         ) {
             continue;
         }

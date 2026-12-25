@@ -5,14 +5,14 @@
 //! width helpers keep long paths from blowing up narrow terminals.
 
 use anstyle::{AnsiColor, Color, Style};
+use std::io::IsTerminal;
+use std::path::Path;
 use uproot_core::model::{
     ActionStatus, CertInfo, CleanupPlan, Confidence, ForensicEvent, ImmunizationMode,
     ImmunizationState, RemoveReport, SafeModeStage, ScanReport, VerifyReport, VerifyStatus,
 };
 use uproot_core::rules::RulePack;
 use uproot_core::target::{SourceCandidate, TargetAnalysis};
-use std::io::IsTerminal;
-use std::path::Path;
 
 const TITLE: Style = Style::new().bold();
 const DIM: Style = Style::new().dimmed();
@@ -69,7 +69,7 @@ pub fn path_arg(path: &Path) -> String {
 pub fn progress(msg: &str) {
     if std::io::stderr().is_terminal() {
         let msg = crate::i18n::tr(msg);
-        let _ = anstream::eprintln!("{DIM}  … {msg}{DIM:#}");
+        anstream::eprintln!("{DIM}  … {msg}{DIM:#}");
     }
 }
 
@@ -226,10 +226,7 @@ pub fn target_analysis(analysis: &TargetAnalysis, verbose: bool) {
     let signature = if profile.signer_subject.is_some() {
         paint(GREEN, "✔ 有效签名")
     } else {
-        let status = profile
-            .signer_status
-            .as_deref()
-            .unwrap_or("无效 / 未签名");
+        let status = profile.signer_status.as_deref().unwrap_or("无效 / 未签名");
         paint(YELLOW_BOLD, &format!("⚠ {status}"))
     };
     out!("  {DIM}发布者{DIM:#} {company}   {DIM}签名{DIM:#} {signature}");
@@ -242,7 +239,10 @@ pub fn target_analysis(analysis: &TargetAnalysis, verbose: bool) {
     if !profile.exe_paths.is_empty() {
         out!(
             "  {DIM}可执行文件{DIM:#} {}",
-            truncate_middle(&profile.exe_paths.join(" · "), term_width().saturating_sub(14))
+            truncate_middle(
+                &profile.exe_paths.join(" · "),
+                term_width().saturating_sub(14)
+            )
         );
     } else if !profile.exe_names.is_empty() {
         out!("  {DIM}可执行文件{DIM:#} {}", profile.exe_names.join(" · "));
@@ -269,7 +269,10 @@ pub fn target_analysis(analysis: &TargetAnalysis, verbose: bool) {
     if !profile.installed_registry_keys.is_empty() {
         out!(
             "  {DIM}卸载注册表{DIM:#} {}",
-            truncate_middle(&profile.installed_registry_keys.join(" · "), term_width().saturating_sub(14))
+            truncate_middle(
+                &profile.installed_registry_keys.join(" · "),
+                term_width().saturating_sub(14)
+            )
         );
     }
 
@@ -279,7 +282,12 @@ pub fn target_analysis(analysis: &TargetAnalysis, verbose: bool) {
     }
 
     let total = analysis.report.findings.len();
-    let removable = analysis.report.findings.iter().filter(|f| f.removable).count();
+    let removable = analysis
+        .report
+        .findings
+        .iter()
+        .filter(|f| f.removable)
+        .count();
     let protected = total.saturating_sub(removable);
     out!();
     out!(
@@ -300,7 +308,10 @@ pub fn target_analysis(analysis: &TargetAnalysis, verbose: bool) {
 
     if !analysis.alternatives.is_empty() {
         out!();
-        out!("  {TITLE}其他候选 ({}){TITLE:#}", analysis.alternatives.len());
+        out!(
+            "  {TITLE}其他候选 ({}){TITLE:#}",
+            analysis.alternatives.len()
+        );
         for alt in &analysis.alternatives {
             out!(
                 "    {DIM}·{DIM:#} {}  {DIM}— {}{DIM:#}",
@@ -338,12 +349,7 @@ pub fn console_welcome() {
     out!("{BRAND}◆{BRAND:#} {TITLE}Uproot 控制台{TITLE:#}  {DIM}· 输入序号即可操作，无需记参数 · 0 退出{DIM:#}");
 }
 
-pub fn console_header(
-    hostname: &str,
-    is_admin: bool,
-    is_safemode: bool,
-    rule_packs: &str,
-) {
+pub fn console_header(hostname: &str, is_admin: bool, is_safemode: bool, rule_packs: &str) {
     out!(
         "  {DIM}主机{DIM:#} {}   {DIM}权限{DIM:#} {}   {DIM}安全模式{DIM:#} {}   {DIM}规则包{DIM:#} {}",
         hostname,
@@ -379,7 +385,10 @@ pub fn console_status(
         Some(report) => {
             let total = report.findings.len();
             let removable = report.findings.iter().filter(|f| f.removable).count();
-            format!("{total} 项（可清理 {removable} / 受保护 {}）", total - removable)
+            format!(
+                "{total} 项（可清理 {removable} / 受保护 {}）",
+                total - removable
+            )
         }
         None => paint(DIM, "未执行"),
     };
@@ -453,10 +462,7 @@ pub fn console_menu(verbose: bool) {
         out!("    {BRAND}{k:>2}{BRAND:#}  {label}");
     }
     out!("  {BRAND}── 其他 ──{BRAND:#}");
-    for (k, label) in [
-        ("14", "规则包与系统状态"),
-        ("15", "从备份恢复"),
-    ] {
+    for (k, label) in [("14", "规则包与系统状态"), ("15", "从备份恢复")] {
         out!("    {BRAND}{k:>2}{BRAND:#}  {label}");
     }
     out!(
@@ -523,10 +529,13 @@ pub fn error(err: &anyhow::Error) {
 fn error_hint(msg: &str) -> Option<&'static str> {
     if msg.contains("扫描报告校验哈希不匹配") {
         Some("扫描报告可能被修改或由旧版本生成，请重新运行 scan（或 guide）。")
-    } else if msg.contains("清理计划哈希校验失败") || msg.contains("选中编号不一致") {
+    } else if msg.contains("清理计划哈希校验失败") || msg.contains("选中编号不一致")
+    {
         Some("清理计划可能被修改或由旧版本生成，请重新运行 plan 生成计划。")
     } else if msg.contains("未选择任何项目") {
-        Some("请在 plan 后加 --all-removable，或使用 --ids 1,3,8 指定序号；交互式操作可运行 guide。")
+        Some(
+            "请在 plan 后加 --all-removable，或使用 --ids 1,3,8 指定序号；交互式操作可运行 guide。",
+        )
     } else if msg.contains("没有符合条件的可删除项目") {
         Some("没有可清理项。可先运行 scan 查看受保护项，或降低 --min-confidence。")
     } else if msg.contains("找不到规则包") {
@@ -537,7 +546,10 @@ fn error_hint(msg: &str) -> Option<&'static str> {
         Some("受保护项不会被删除（浏览器个人资料默认保留）；请从 --ids 中去掉该项。")
     } else if msg.contains("无法继续交互流程") {
         Some("请在交互终端中运行 guide，或改用 scan → plan → remove → verify 子命令。")
-    } else if msg.contains("os error 2") || msg.contains("No such file") || msg.contains("not found") {
+    } else if msg.contains("os error 2")
+        || msg.contains("No such file")
+        || msg.contains("not found")
+    {
         Some("找不到输入文件。请确认前置步骤已执行，并检查 --scan / --plan / --previous 等路径。")
     } else {
         None
@@ -742,10 +754,7 @@ pub fn scan_report(report: &ScanReport, out_path: &Path, verbose: bool, show_nex
             "    {DIM}1.{DIM:#} 生成清理计划  {DIM}· 全部可清理项{DIM:#}\n       {}",
             paint(
                 DIM,
-                &format!(
-                    "{bin} plan --scan {} --all-removable",
-                    path_arg(out_path)
-                )
+                &format!("{bin} plan --scan {} --all-removable", path_arg(out_path))
             )
         );
         if removable > 0 {
@@ -866,7 +875,10 @@ pub fn remove_report(
 
     if report.dry_run {
         out!();
-        out!("  {TITLE}执行预览{TITLE:#}  {DIM}（按阶段排列，共 {} 项）{DIM:#}", report.outcomes.len());
+        out!(
+            "  {TITLE}执行预览{TITLE:#}  {DIM}（按阶段排列，共 {} 项）{DIM:#}",
+            report.outcomes.len()
+        );
         let mut current_phase = 0u8;
         for o in &report.outcomes {
             let phase = o.kind.removal_phase();
@@ -902,7 +914,8 @@ pub fn remove_report(
                     "  {}",
                     match o.status {
                         ActionStatus::Failed => paint(RED_BOLD, "✖ 失败"),
-                        ActionStatus::DeferredToSafeMode => paint(YELLOW_BOLD, "▲ 转入安全模式待办"),
+                        ActionStatus::DeferredToSafeMode =>
+                            paint(YELLOW_BOLD, "▲ 转入安全模式待办"),
                         ActionStatus::Succeeded => paint(GREEN_BOLD, "✔ 已处理"),
                         ActionStatus::AlreadyGone => paint(DIM, "○ 已不存在"),
                         ActionStatus::Skipped => paint(DIM, "· 跳过"),
@@ -922,7 +935,16 @@ pub fn remove_report(
                 if o.message.trim().is_empty() {
                     String::new()
                 } else {
-                    format!("  {}", paint(DIM, &format!("— {}", truncate_middle(&o.message, width.saturating_sub(24)))))
+                    format!(
+                        "  {}",
+                        paint(
+                            DIM,
+                            &format!(
+                                "— {}",
+                                truncate_middle(&o.message, width.saturating_sub(24))
+                            )
+                        )
+                    )
                 }
             );
         }
@@ -949,8 +971,16 @@ pub fn remove_report(
             .map(path_arg)
             .unwrap_or_else(|| "<remove-report.json>".to_string());
         out!();
-        out!("  {YELLOW_BOLD}下一步{BRAND:#} 有 {deferred} 项被锁定/占用拦截，建议进入安全模式处理:");
-        out!("       {}", paint(DIM, &format!("{bin} safemode prepare --previous {report_arg} --arm-boot")));
+        out!(
+            "  {YELLOW_BOLD}下一步{BRAND:#} 有 {deferred} 项被锁定/占用拦截，建议进入安全模式处理:"
+        );
+        out!(
+            "       {}",
+            paint(
+                DIM,
+                &format!("{bin} safemode prepare --previous {report_arg} --arm-boot")
+            )
+        );
         out!("       {DIM}然后重启:{DIM:#} shutdown /r /t 0");
     } else if ok > 0 {
         let report_arg = report_path
@@ -958,7 +988,10 @@ pub fn remove_report(
             .unwrap_or_else(|| "<remove-report.json>".to_string());
         out!();
         out!("  {BRAND}下一步{BRAND:#} 建议先重启系统，然后运行复检:");
-        out!("       {}", paint(DIM, &format!("{bin} verify --previous {report_arg}")));
+        out!(
+            "       {}",
+            paint(DIM, &format!("{bin} verify --previous {report_arg}"))
+        );
     } else if failed > 0 {
         out!();
         out!("  {RED_BOLD}提示{BRAND:#} 部分项目处理失败，请查看上方失败原因；必要时重试或改用安全模式。");
@@ -977,13 +1010,8 @@ pub fn verify_report(report: &VerifyReport, out_path: &Path, show_next_steps: bo
         out!("  {YELLOW_BOLD}⚠ 检测到仍存在、未核验或新出现的目标项，请检查明细。{YELLOW_BOLD:#}");
     }
 
-    let status_count = |status: VerifyStatus| {
-        report
-            .entries
-            .iter()
-            .filter(|e| e.status == status)
-            .count()
-    };
+    let status_count =
+        |status: VerifyStatus| report.entries.iter().filter(|e| e.status == status).count();
     let removed = status_count(VerifyStatus::Removed);
     let kept = status_count(VerifyStatus::ProtectedKept);
     let still = status_count(VerifyStatus::StillPresent);
@@ -998,7 +1026,10 @@ pub fn verify_report(report: &VerifyReport, out_path: &Path, show_next_steps: bo
         // nothing extra
     } else {
         out!();
-        out!("  {YELLOW_BOLD}⚠ 复检提示 ({}){YELLOW_BOLD:#}", report.warnings.len());
+        out!(
+            "  {YELLOW_BOLD}⚠ 复检提示 ({}){YELLOW_BOLD:#}",
+            report.warnings.len()
+        );
         for w in &report.warnings {
             out!("    {DIM}· [{DIM:#}{}{DIM}]{DIM:#} {}", w.layer, w.message);
         }
@@ -1022,7 +1053,10 @@ pub fn verify_report(report: &VerifyReport, out_path: &Path, show_next_steps: bo
                 truncate_middle(&e.target, target_width)
             );
             if !e.detail.trim().is_empty() {
-                out!("      {DIM}↳ {}{DIM:#}", truncate_middle(&e.detail, width.saturating_sub(10)));
+                out!(
+                    "      {DIM}↳ {}{DIM:#}",
+                    truncate_middle(&e.detail, width.saturating_sub(10))
+                );
             }
         }
     }
@@ -1093,7 +1127,10 @@ pub fn forensic_events(events: &[ForensicEvent], out_path: Option<&Path>) {
                 );
             }
             if let Some(cmd) = &ev.actor_cmdline {
-                out!("    {DIM}命令行{DIM:#} {}", truncate_middle(cmd, term_width().saturating_sub(14)));
+                out!(
+                    "    {DIM}命令行{DIM:#} {}",
+                    truncate_middle(cmd, term_width().saturating_sub(14))
+                );
             }
             if let Some(signer) = &ev.actor_signer {
                 out!("    {DIM}签名{DIM:#} {}", signer);
@@ -1109,30 +1146,6 @@ pub fn forensic_events(events: &[ForensicEvent], out_path: Option<&Path>) {
 // ---------------------------------------------------------------------------
 // Rules
 // ---------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn display_width_counts_cjk_as_two_cells() {
-        assert_eq!(display_width("abc"), 3);
-        assert_eq!(display_width("360安全"), 7);
-        assert_eq!(display_width("→"), 1);
-    }
-
-    #[test]
-    fn truncate_middle_keeps_width_budget() {
-        let long = r"C:\Users\Alice\AppData\Roaming\360se6\Application\components\sesvc\sesvc.exe";
-        for max in [8usize, 16, 32, 48] {
-            let out = truncate_middle(long, max);
-            assert!(display_width(&out) <= max, "width {} > {max} for {out}", display_width(&out));
-            assert!(out.contains('…'));
-        }
-        assert_eq!(truncate_middle("short", 10), "short");
-        assert_eq!(truncate_middle("anything", 0), "");
-    }
-}
 
 pub fn rules(packs: &[RulePack]) {
     header("已加载规则包", Some(&format!("{} 个", packs.len())));
@@ -1155,7 +1168,10 @@ pub fn rules(packs: &[RulePack]) {
             p.publishers.blocked_thumbprints.len()
         );
         if !p.publishers.patterns.is_empty() {
-            out!("    {DIM}发布者匹配{DIM:#} {}", p.publishers.patterns.join(" · "));
+            out!(
+                "    {DIM}发布者匹配{DIM:#} {}",
+                p.publishers.patterns.join(" · ")
+            );
         }
         out!();
     }
@@ -1220,7 +1236,10 @@ pub fn immunization_state(state: &ImmunizationState, state_path: &Path, dry_run:
     if state.blocked_thumbprints.is_empty() {
         out!("  {DIM}证书黑名单{DIM:#} {DIM}（未配置，不会修改 Untrusted Publishers）{DIM:#}");
     } else {
-        out!("  {DIM}证书黑名单 ({}){DIM:#}", state.blocked_thumbprints.len());
+        out!(
+            "  {DIM}证书黑名单 ({}){DIM:#}",
+            state.blocked_thumbprints.len()
+        );
         for tp in &state.blocked_thumbprints {
             out!("    {DIM}·{DIM:#} {}", tp);
         }
@@ -1267,7 +1286,13 @@ pub fn immunization_state(state: &ImmunizationState, state_path: &Path, dry_run:
         out!("  {BRAND}下一步{BRAND:#} 如需撤销上述策略（需管理员权限）:");
         out!(
             "       {}",
-            paint(DIM, &format!("{bin} immunize rollback --state {} --confirm", path_arg(state_path)))
+            paint(
+                DIM,
+                &format!(
+                    "{bin} immunize rollback --state {} --confirm",
+                    path_arg(state_path)
+                )
+            )
         );
     }
 }
@@ -1309,18 +1334,46 @@ pub fn safemode_stage(stage: &SafeModeStage, stage_json: &Path) {
             "    {DIM}1.{DIM:#} 如需自动进入安全模式并执行，加 --arm-boot 重新生成: {}",
             paint(
                 DIM,
-                &format!(
-                    "{bin} safemode prepare --previous <remove-report.json> --arm-boot"
-                )
+                &format!("{bin} safemode prepare --previous <remove-report.json> --arm-boot")
             )
         );
         out!(
             "    {DIM}2.{DIM:#} 或手动进入安全模式后执行: {}",
             paint(
                 DIM,
-                &format!("{bin} safemode run --stage {} --confirm", path_arg(stage_json))
+                &format!(
+                    "{bin} safemode run --stage {} --confirm",
+                    path_arg(stage_json)
+                )
             )
         );
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_width_counts_cjk_as_two_cells() {
+        assert_eq!(display_width("abc"), 3);
+        assert_eq!(display_width("360安全"), 7);
+        assert_eq!(display_width("→"), 1);
+    }
+
+    #[test]
+    fn truncate_middle_keeps_width_budget() {
+        let long = r"C:\Users\Alice\AppData\Roaming\360se6\Application\components\sesvc\sesvc.exe";
+        for max in [8usize, 16, 32, 48] {
+            let out = truncate_middle(long, max);
+            assert!(
+                display_width(&out) <= max,
+                "width {} > {max} for {out}",
+                display_width(&out)
+            );
+            assert!(out.contains('…'));
+        }
+        assert_eq!(truncate_middle("short", 10), "short");
+        assert_eq!(truncate_middle("anything", 0), "");
+    }
+}

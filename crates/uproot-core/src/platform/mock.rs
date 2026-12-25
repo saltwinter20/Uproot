@@ -1,6 +1,4 @@
-use crate::model::{
-    ArtifactKind, CertInfo, ForensicEvent, ImmunizationMode, ImmunizationState,
-};
+use crate::model::{ArtifactKind, CertInfo, ForensicEvent, ImmunizationMode, ImmunizationState};
 use crate::platform::{
     CacheInstallerRecord, ComExtensionRecord, DirectoryRecord, DriverRecord, InstalledAppRecord,
     PathInspection, ProcessRecord, RegistryLeftoverRecord, RemovalError, RunKeyRecord,
@@ -551,11 +549,7 @@ impl SystemAdapter for MockSystemAdapter {
         backup_dir: &Path,
     ) -> Result<Option<String>> {
         std::fs::create_dir_all(backup_dir)?;
-        let safe_name = format!(
-            "{:?}_{}.bak.json",
-            kind,
-            uuid::Uuid::new_v4().simple()
-        );
+        let safe_name = format!("{:?}_{}.bak.json", kind, uuid::Uuid::new_v4().simple());
         let full = backup_dir.join(safe_name);
         let payload = serde_json::json!({
             "kind": kind,
@@ -595,14 +589,13 @@ impl SystemAdapter for MockSystemAdapter {
 
         let mut snap = self.snapshot.borrow_mut();
         let t_low = target.to_lowercase();
-        let removed: bool;
 
-        match kind {
+        let removed = match kind {
             ArtifactKind::InstalledApp => {
                 let before = snap.installed_apps.len();
                 snap.installed_apps
                     .retain(|x| x.registry_key.to_lowercase() != t_low);
-                removed = snap.installed_apps.len() < before;
+                snap.installed_apps.len() < before
             }
             ArtifactKind::Process => {
                 let before = snap.processes.len();
@@ -614,76 +607,77 @@ impl SystemAdapter for MockSystemAdapter {
                         != t_low
                         && format!("{}:{}", x.pid, x.name).to_lowercase() != t_low
                 });
-                removed = snap.processes.len() < before;
+                snap.processes.len() < before
             }
             ArtifactKind::Service => {
                 let before = snap.services.len();
                 snap.services.retain(|x| x.name.to_lowercase() != t_low);
-                removed = snap.services.len() < before;
+                snap.services.len() < before
             }
             ArtifactKind::Driver => {
                 let before = snap.drivers.len();
                 snap.drivers.retain(|x| x.name.to_lowercase() != t_low);
-                removed = snap.drivers.len() < before;
+                snap.drivers.len() < before
             }
             ArtifactKind::ScheduledTask => {
                 let before = snap.scheduled_tasks.len();
                 snap.scheduled_tasks
                     .retain(|x| format!("{}{}", x.task_path, x.task_name).to_lowercase() != t_low);
-                removed = snap.scheduled_tasks.len() < before;
+                snap.scheduled_tasks.len() < before
             }
             ArtifactKind::RunKey => {
                 let before = snap.run_keys.len();
-                snap.run_keys
-                    .retain(|x| format!("{}\\{}", x.hive_key, x.value_name).to_lowercase() != t_low);
-                removed = snap.run_keys.len() < before;
+                snap.run_keys.retain(|x| {
+                    format!("{}\\{}", x.hive_key, x.value_name).to_lowercase() != t_low
+                });
+                snap.run_keys.len() < before
             }
             ArtifactKind::StartupFile => {
                 let before = snap.startup_files.len();
                 snap.startup_files
                     .retain(|x| x.path.to_lowercase() != t_low);
-                removed = snap.startup_files.len() < before;
+                snap.startup_files.len() < before
             }
             ArtifactKind::WmiSubscription => {
                 let before = snap.wmi_subscriptions.len();
                 snap.wmi_subscriptions
                     .retain(|x| x.name.to_lowercase() != t_low);
-                removed = snap.wmi_subscriptions.len() < before;
+                snap.wmi_subscriptions.len() < before
             }
             ArtifactKind::ComOrShellExtension => {
                 let before = snap.com_extensions.len();
                 snap.com_extensions
                     .retain(|x| x.clsid_or_key.to_lowercase() != t_low);
-                removed = snap.com_extensions.len() < before;
+                snap.com_extensions.len() < before
             }
             ArtifactKind::Shortcut => {
                 let before = snap.shortcuts.len();
                 snap.shortcuts.retain(|x| x.path.to_lowercase() != t_low);
-                removed = snap.shortcuts.len() < before;
+                snap.shortcuts.len() < before
             }
             ArtifactKind::ProgramDirectory => {
                 let before = snap.directories.len();
                 snap.directories.retain(|x| x.path.to_lowercase() != t_low);
-                removed = snap.directories.len() < before;
+                snap.directories.len() < before
             }
             ArtifactKind::CacheInstaller => {
                 let before = snap.cache_installers.len();
                 snap.cache_installers
                     .retain(|x| x.path.to_lowercase() != t_low);
-                removed = snap.cache_installers.len() < before;
+                snap.cache_installers.len() < before
             }
             ArtifactKind::RegistryLeftover => {
                 let before = snap.registry_leftovers.len();
                 snap.registry_leftovers
                     .retain(|x| x.key_path.to_lowercase() != t_low);
-                removed = snap.registry_leftovers.len() < before;
+                snap.registry_leftovers.len() < before
             }
             ArtifactKind::UserProfileData => {
                 return Err(RemovalError::LockedOrAccessDenied(
                     "受保护的浏览器个人资料禁止自动删除".to_string(),
                 ));
             }
-        }
+        };
 
         if removed {
             self.executed_actions
@@ -800,9 +794,10 @@ impl SystemAdapter for MockSystemAdapter {
                         .as_deref()
                         .map(|e| e.replace('/', "\\").to_lowercase() == low)
                         .unwrap_or(false)
-                }) || snap.cache_installers.iter().any(|c| {
-                    c.path.replace('/', "\\").to_lowercase() == low
-                })
+                }) || snap
+                    .cache_installers
+                    .iter()
+                    .any(|c| c.path.replace('/', "\\").to_lowercase() == low)
             };
             found.exists = exists;
             if !exists {
@@ -832,11 +827,12 @@ impl SystemAdapter for MockSystemAdapter {
                 url: if is_url { resolved.clone() } else { None },
                 icon_location: sc.icon_location.clone(),
                 file_name: file_path.and_then(|p| {
-                    Path::new(p).file_name().map(|n| n.to_string_lossy().to_string())
+                    Path::new(p)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
                 }),
-                parent_dir: file_path.and_then(|p| {
-                    Path::new(p).parent().map(|d| d.display().to_string())
-                }),
+                parent_dir: file_path
+                    .and_then(|p| Path::new(p).parent().map(|d| d.display().to_string())),
                 signature_status: Some("NotSigned".to_string()),
                 ..Default::default()
             });
@@ -857,10 +853,7 @@ impl SystemAdapter for MockSystemAdapter {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string()),
                 signer_subject: dir.sample_signer.clone(),
-                signature_status: dir
-                    .sample_signer
-                    .as_ref()
-                    .map(|_| "Valid".to_string()),
+                signature_status: dir.sample_signer.as_ref().map(|_| "Valid".to_string()),
                 ..Default::default()
             });
         }

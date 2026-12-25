@@ -1,4 +1,4 @@
-use crate::executor::{execute_plan, ExecuteOptions};
+use crate::executor::{execute_plan, short_id, ExecuteOptions};
 use crate::model::{CleanupPlan, RemoveReport, SafeModeStage};
 use crate::platform::SystemAdapter;
 use anyhow::Result;
@@ -45,7 +45,7 @@ pub fn prepare_safemode_stage(
     fs::create_dir_all(stage_dir)?;
     let plan = build_safemode_plan(prev_remove)?;
     let stage_id = Uuid::new_v4().to_string();
-    let staged_plan_path = stage_dir.join(format!("safemode-plan-{}.json", &stage_id[..8]));
+    let staged_plan_path = stage_dir.join(format!("safemode-plan-{}.json", short_id(&stage_id)));
     fs::write(&staged_plan_path, serde_json::to_vec_pretty(&plan)?)?;
 
     let previous_boot_state = adapter.query_boot_state()?;
@@ -77,9 +77,13 @@ pub fn prepare_safemode_stage(
         if let Err(e) = adapter.enable_one_shot_safemode(&resume_cmd) {
             stage.boot_entry_modified = false;
             if let Ok(bytes) = serde_json::to_vec_pretty(&stage) {
-                let _ = fs::write(&stage_json_path, bytes);
+                if let Err(write_err) = fs::write(&stage_json_path, bytes) {
+                    eprintln!("[uproot] 警告：回滚阶段文件写入失败: {write_err}");
+                }
             }
-            let _ = adapter.disable_safemode();
+            if let Err(disable_err) = adapter.disable_safemode() {
+                eprintln!("[uproot] 警告：回滚 safeboot 标志失败: {disable_err}");
+            }
             return Err(e);
         }
     } else {
@@ -103,7 +107,9 @@ pub fn run_safemode_stage(
             // Even if the stage file is missing/corrupt, never leave the machine
             // armed to boot into Safe Mode forever.
             if !dry_run {
-                let _ = adapter.disable_safemode();
+                if let Err(disable_err) = adapter.disable_safemode() {
+                    eprintln!("[uproot] 警告：恢复正常启动模式失败: {disable_err}");
+                }
             }
             return Err(e.into());
         }
@@ -112,7 +118,9 @@ pub fn run_safemode_stage(
         Ok(stage) => stage,
         Err(e) => {
             if !dry_run {
-                let _ = adapter.disable_safemode();
+                if let Err(disable_err) = adapter.disable_safemode() {
+                    eprintln!("[uproot] 警告：恢复正常启动模式失败: {disable_err}");
+                }
             }
             return Err(e.into());
         }

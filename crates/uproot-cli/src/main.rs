@@ -7,6 +7,8 @@ mod util;
 
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use std::io::IsTerminal;
+use std::path::PathBuf;
 use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
 use uproot_core::immunize::{
     apply_immunization, apply_target_immunization, extract_cert, rollback_immunization,
@@ -22,8 +24,6 @@ use uproot_core::scanner::scan_system;
 use uproot_core::target::TargetProfile;
 use uproot_core::verifier::verify_after_removal;
 use uproot_core::watch::{inspect_recent_forensics, monitor_live};
-use std::io::IsTerminal;
-use std::path::PathBuf;
 use util::{find_latest_manifest, resolve_ids};
 
 #[derive(Parser)]
@@ -366,9 +366,12 @@ fn localize_clap_command(cmd: clap::Command) -> clap::Command {
             arg
         });
     }
-    let subs: Vec<String> = cmd.get_subcommands().map(|s| s.get_name().to_string()).collect();
+    let subs: Vec<String> = cmd
+        .get_subcommands()
+        .map(|s| s.get_name().to_string())
+        .collect();
     for name in subs {
-        cmd = cmd.mut_subcommand(name, |sub| localize_clap_command(sub));
+        cmd = cmd.mut_subcommand(name, localize_clap_command);
     }
     cmd
 }
@@ -544,8 +547,7 @@ fn run(cli: Cli) -> Result<()> {
                     return Ok(());
                 }
                 render::progress("正在安全模式阶段执行清理并恢复普通启动标志...");
-                let report =
-                    run_safemode_stage(adapter.as_ref(), &stage, &backup_dir, !confirm)?;
+                let report = run_safemode_stage(adapter.as_ref(), &stage, &backup_dir, !confirm)?;
                 render::remove_report(&report, None, None, "安全模式清理结果", true);
             }
             SafemodeCmd::Cancel => {
@@ -654,10 +656,7 @@ fn run(cli: Cli) -> Result<()> {
                 render::progress("正在回滚策略防护...");
                 let updated = rollback_immunization(adapter.as_ref(), &state)?;
                 render::header("策略防护回滚", None);
-                render::success(&format!(
-                    "策略防护回滚完成，active = {}。",
-                    updated.active
-                ));
+                render::success(&format!("策略防护回滚完成，active = {}。", updated.active));
             }
         },
         Commands::Watch { action } => match action {

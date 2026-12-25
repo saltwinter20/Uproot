@@ -18,10 +18,7 @@ fn score_to_confidence(score: u8) -> Confidence {
     }
 }
 
-fn push_finding(
-    findings: &mut Vec<Finding>,
-    seq: &mut usize,
-    pack: &RulePack,
+struct FindingDraft {
     product_id: Option<String>,
     product_name: String,
     kind: ArtifactKind,
@@ -35,15 +32,23 @@ fn push_finding(
     parent_folder: Option<String>,
     extra: serde_json::Value,
     forced_protection: Option<ProtectionReason>,
+}
+
+fn push_finding(
+    findings: &mut Vec<Finding>,
+    seq: &mut usize,
+    pack: &RulePack,
+    draft: FindingDraft,
 ) {
-    let score: u8 = evidence
+    let score: u8 = draft
+        .evidence
         .iter()
         .map(|e| e.weight as u16)
         .sum::<u16>()
         .min(100) as u8;
     let confidence = score_to_confidence(score);
 
-    let protection_reason = if let Some(p) = forced_protection {
+    let protection_reason = if let Some(p) = draft.forced_protection {
         Some(p)
     } else if confidence == Confidence::Low {
         Some(ProtectionReason::UncertainIdentity)
@@ -54,27 +59,28 @@ fn push_finding(
     let removable = protection_reason.is_none();
     *seq += 1;
     let id = format!("{}-{:04}", pack.meta.id, *seq);
-    let fingerprint = Finding::compute_fingerprint(kind, &target, signer.as_deref());
+    let fingerprint =
+        Finding::compute_fingerprint(draft.kind, &draft.target, draft.signer.as_deref());
 
     findings.push(Finding {
         id,
         rule_pack_id: pack.meta.id.clone(),
-        product_id,
-        product_name,
-        kind,
-        target,
-        display_name,
-        uninstall_cmd,
-        signer,
+        product_id: draft.product_id,
+        product_name: draft.product_name,
+        kind: draft.kind,
+        target: draft.target,
+        display_name: draft.display_name,
+        uninstall_cmd: draft.uninstall_cmd,
+        signer: draft.signer,
         confidence,
         score,
-        evidence,
+        evidence: draft.evidence,
         removable,
         protection_reason,
-        requires_admin,
-        likely_needs_safemode,
-        parent_folder,
-        extra,
+        requires_admin: draft.requires_admin,
+        likely_needs_safemode: draft.likely_needs_safemode,
+        parent_folder: draft.parent_folder,
+        extra: draft.extra,
         fingerprint,
     });
 }
@@ -105,8 +111,9 @@ pub fn scan_snapshot(
     if !snap.is_admin {
         warnings.push(ScanWarning {
             layer: "privilege".to_string(),
-            message: "当前非管理员权限，部分服务、内核驱动、计划任务或 WMI 事件订阅可能无法完整查看。"
-                .to_string(),
+            message:
+                "当前非管理员权限，部分服务、内核驱动、计划任务或 WMI 事件订阅可能无法完整查看。"
+                    .to_string(),
         });
     }
 
@@ -156,30 +163,33 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| app.display_name.clone()),
-                    ArtifactKind::InstalledApp,
-                    app.registry_key.clone(),
-                    format!(
-                        "{} {}",
-                        app.display_name,
-                        app.display_version.as_deref().unwrap_or("")
-                    )
-                    .trim()
-                    .to_string(),
-                    app.uninstall_string.clone(),
-                    app.publisher.clone(),
-                    ev,
-                    app.registry_key.to_uppercase().starts_with("HKLM"),
-                    false,
-                    app.install_location.clone(),
-                    serde_json::json!({
-                        "install_location": app.install_location,
-                        "install_date": app.install_date,
-                        "version": app.display_version,
-                    }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| app.display_name.clone()),
+                        kind: ArtifactKind::InstalledApp,
+                        target: app.registry_key.clone(),
+                        display_name: format!(
+                            "{} {}",
+                            app.display_name,
+                            app.display_version.as_deref().unwrap_or("")
+                        )
+                        .trim()
+                        .to_string(),
+                        uninstall_cmd: app.uninstall_string.clone(),
+                        signer: app.publisher.clone(),
+                        evidence: ev,
+                        requires_admin: app.registry_key.to_uppercase().starts_with("HKLM"),
+                        likely_needs_safemode: false,
+                        parent_folder: app.install_location.clone(),
+                        extra: serde_json::json!({
+                            "install_location": app.install_location,
+                            "install_date": app.install_date,
+                            "version": app.display_version,
+                        }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -229,28 +239,31 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "未知目标进程".to_string()),
-                    ArtifactKind::Process,
-                    if exe.is_empty() {
-                        format!("{}:{}", proc_rec.pid, proc_rec.name)
-                    } else {
-                        exe.to_string()
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "未知目标进程".to_string()),
+                        kind: ArtifactKind::Process,
+                        target: if exe.is_empty() {
+                            format!("{}:{}", proc_rec.pid, proc_rec.name)
+                        } else {
+                            exe.to_string()
+                        },
+                        display_name: format!("{} (PID {})", proc_rec.name, proc_rec.pid),
+                        uninstall_cmd: None,
+                        signer: proc_rec.signer.clone(),
+                        evidence: ev,
+                        requires_admin: true,
+                        likely_needs_safemode: false,
+                        parent_folder: None,
+                        extra: serde_json::json!({
+                            "pid": proc_rec.pid,
+                            "parent_pid": proc_rec.parent_pid,
+                            "command_line": proc_rec.command_line,
+                        }),
+                        forced_protection: None,
                     },
-                    format!("{} (PID {})", proc_rec.name, proc_rec.pid),
-                    None,
-                    proc_rec.signer.clone(),
-                    ev,
-                    true,
-                    false,
-                    None,
-                    serde_json::json!({
-                        "pid": proc_rec.pid,
-                        "parent_pid": proc_rec.parent_pid,
-                        "command_line": proc_rec.command_line,
-                    }),
-                    None,
                 );
             }
         }
@@ -302,24 +315,27 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标后台服务".to_string()),
-                    ArtifactKind::Service,
-                    svc.name.clone(),
-                    format!("{} ({})", svc.display_name, svc.name),
-                    None,
-                    svc.signer.clone(),
-                    ev,
-                    true,
-                    true,
-                    None,
-                    serde_json::json!({
-                        "state": svc.state,
-                        "start_mode": svc.start_mode,
-                        "path_name": svc.path_name,
-                    }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "目标后台服务".to_string()),
+                        kind: ArtifactKind::Service,
+                        target: svc.name.clone(),
+                        display_name: format!("{} ({})", svc.display_name, svc.name),
+                        uninstall_cmd: None,
+                        signer: svc.signer.clone(),
+                        evidence: ev,
+                        requires_admin: true,
+                        likely_needs_safemode: true,
+                        parent_folder: None,
+                        extra: serde_json::json!({
+                            "state": svc.state,
+                            "start_mode": svc.start_mode,
+                            "path_name": svc.path_name,
+                        }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -364,24 +380,27 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标内核驱动".to_string()),
-                    ArtifactKind::Driver,
-                    drv.name.clone(),
-                    format!("{} ({})", drv.display_name, drv.name),
-                    None,
-                    drv.signer.clone(),
-                    ev,
-                    true,
-                    true,
-                    None,
-                    serde_json::json!({
-                        "state": drv.state,
-                        "start_mode": drv.start_mode,
-                        "path_name": drv.path_name,
-                    }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "目标内核驱动".to_string()),
+                        kind: ArtifactKind::Driver,
+                        target: drv.name.clone(),
+                        display_name: format!("{} ({})", drv.display_name, drv.name),
+                        uninstall_cmd: None,
+                        signer: drv.signer.clone(),
+                        evidence: ev,
+                        requires_admin: true,
+                        likely_needs_safemode: true,
+                        parent_folder: None,
+                        extra: serde_json::json!({
+                            "state": drv.state,
+                            "start_mode": drv.start_mode,
+                            "path_name": drv.path_name,
+                        }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -415,10 +434,10 @@ pub fn scan_snapshot(
                 });
             }
             let prod = pack.match_product(&combined);
-            if prod.is_some() {
+            if let Some(p) = prod {
                 ev.push(Evidence {
                     source: EvidenceSource::ProductNameMatch,
-                    detail: format!("关联产品: {}", prod.unwrap().display_name),
+                    detail: format!("关联产品: {}", p.display_name),
                     weight: 30,
                 });
             }
@@ -427,23 +446,26 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标计划任务".to_string()),
-                    ArtifactKind::ScheduledTask,
-                    full_name.clone(),
-                    full_name,
-                    None,
-                    task.author.clone(),
-                    ev,
-                    true,
-                    false,
-                    None,
-                    serde_json::json!({
-                        "state": task.state,
-                        "actions": task.actions,
-                    }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "目标计划任务".to_string()),
+                        kind: ArtifactKind::ScheduledTask,
+                        target: full_name.clone(),
+                        display_name: full_name,
+                        uninstall_cmd: None,
+                        signer: task.author.clone(),
+                        evidence: ev,
+                        requires_admin: true,
+                        likely_needs_safemode: false,
+                        parent_folder: None,
+                        extra: serde_json::json!({
+                            "state": task.state,
+                            "actions": task.actions,
+                        }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -469,10 +491,10 @@ pub fn scan_snapshot(
                 });
             }
             let prod = pack.match_product(&combined);
-            if prod.is_some() {
+            if let Some(p) = prod {
                 ev.push(Evidence {
                     source: EvidenceSource::ProductNameMatch,
-                    detail: format!("关联产品: {}", prod.unwrap().display_name),
+                    detail: format!("关联产品: {}", p.display_name),
                     weight: 25,
                 });
             }
@@ -482,20 +504,23 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标自启项".to_string()),
-                    ArtifactKind::RunKey,
-                    target,
-                    rk.value_name.clone(),
-                    None,
-                    None,
-                    ev,
-                    rk.hive_key.to_uppercase().starts_with("HKLM"),
-                    false,
-                    None,
-                    serde_json::json!({ "value_data": rk.value_data }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "目标自启项".to_string()),
+                        kind: ArtifactKind::RunKey,
+                        target,
+                        display_name: rk.value_name.clone(),
+                        uninstall_cmd: None,
+                        signer: None,
+                        evidence: ev,
+                        requires_admin: rk.hive_key.to_uppercase().starts_with("HKLM"),
+                        likely_needs_safemode: false,
+                        parent_folder: None,
+                        extra: serde_json::json!({ "value_data": rk.value_data }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -539,23 +564,26 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标启动项".to_string()),
-                    ArtifactKind::StartupFile,
-                    sf.path.clone(),
-                    sf.path.clone(),
-                    None,
-                    sf.signer.clone(),
-                    ev,
-                    sf.path.to_lowercase().contains("\\programdata\\"),
-                    false,
-                    None,
-                    serde_json::json!({
-                        "target_path": sf.target_path,
-                        "arguments": sf.arguments,
-                    }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "目标启动项".to_string()),
+                        kind: ArtifactKind::StartupFile,
+                        target: sf.path.clone(),
+                        display_name: sf.path.clone(),
+                        uninstall_cmd: None,
+                        signer: sf.signer.clone(),
+                        evidence: ev,
+                        requires_admin: sf.path.to_lowercase().contains("\\programdata\\"),
+                        likely_needs_safemode: false,
+                        parent_folder: None,
+                        extra: serde_json::json!({
+                            "target_path": sf.target_path,
+                            "arguments": sf.arguments,
+                        }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -575,39 +603,41 @@ pub fn scan_snapshot(
                 .wmi_patterns
                 .iter()
                 .any(|p| low.contains(&p.to_lowercase()))
-                || pack
-                    .persistence
-                    .directory_prefixes
-                    .iter()
-                    .any(|d| low.replace('/', "\\").contains(&d.to_lowercase().replace('/', "\\")));
+                || pack.persistence.directory_prefixes.iter().any(|d| {
+                    low.replace('/', "\\")
+                        .contains(&d.to_lowercase().replace('/', "\\"))
+                });
             let prod = pack.match_product(&combined);
             if wmi_hit || prod.is_some() {
                 push_finding(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标 WMI 事件订阅".to_string()),
-                    ArtifactKind::WmiSubscription,
-                    wmi.name.clone(),
-                    format!("{} -> {}", wmi.name, wmi.consumer_command),
-                    None,
-                    None,
-                    vec![Evidence {
-                        source: EvidenceSource::WmiActionMatch,
-                        detail: format!("WMI Consumer 命令匹配: {}", wmi.consumer_command),
-                        weight: 70,
-                    }],
-                    true,
-                    false,
-                    None,
-                    serde_json::json!({
-                        "filter_query": wmi.filter_query,
-                        "consumer_name": wmi.consumer_name,
-                        "consumer_command": wmi.consumer_command,
-                    }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "目标 WMI 事件订阅".to_string()),
+                        kind: ArtifactKind::WmiSubscription,
+                        target: wmi.name.clone(),
+                        display_name: format!("{} -> {}", wmi.name, wmi.consumer_command),
+                        uninstall_cmd: None,
+                        signer: None,
+                        evidence: vec![Evidence {
+                            source: EvidenceSource::WmiActionMatch,
+                            detail: format!("WMI Consumer 命令匹配: {}", wmi.consumer_command),
+                            weight: 70,
+                        }],
+                        requires_admin: true,
+                        likely_needs_safemode: false,
+                        parent_folder: None,
+                        extra: serde_json::json!({
+                            "filter_query": wmi.filter_query,
+                            "consumer_name": wmi.consumer_name,
+                            "consumer_command": wmi.consumer_command,
+                        }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -657,20 +687,23 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标 COM/Shell 扩展".to_string()),
-                    ArtifactKind::ComOrShellExtension,
-                    com.clsid_or_key.clone(),
-                    com.name.clone(),
-                    None,
-                    com.signer.clone(),
-                    ev,
-                    com.clsid_or_key.to_uppercase().starts_with("HKLM"),
-                    false,
-                    None,
-                    serde_json::json!({ "binary_path": com.binary_path }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "目标 COM/Shell 扩展".to_string()),
+                        kind: ArtifactKind::ComOrShellExtension,
+                        target: com.clsid_or_key.clone(),
+                        display_name: com.name.clone(),
+                        uninstall_cmd: None,
+                        signer: com.signer.clone(),
+                        evidence: ev,
+                        requires_admin: com.clsid_or_key.to_uppercase().starts_with("HKLM"),
+                        likely_needs_safemode: false,
+                        parent_folder: None,
+                        extra: serde_json::json!({ "binary_path": com.binary_path }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -724,29 +757,33 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标快捷方式/推广图标".to_string()),
-                    ArtifactKind::Shortcut,
-                    sc.path.clone(),
-                    sc.path
-                        .rsplit(['\\', '/'])
-                        .next()
-                        .unwrap_or(&sc.path)
-                        .to_string(),
-                    None,
-                    sc.signer.clone(),
-                    ev,
-                    sc.is_public_desktop,
-                    false,
-                    None,
-                    serde_json::json!({
-                        "target_path": sc.target_path,
-                        "arguments": sc.arguments,
-                        "created_at": sc.created_at,
-                        "is_public_desktop": sc.is_public_desktop,
-                    }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "目标快捷方式/推广图标".to_string()),
+                        kind: ArtifactKind::Shortcut,
+                        target: sc.path.clone(),
+                        display_name: sc
+                            .path
+                            .rsplit(['\\', '/'])
+                            .next()
+                            .unwrap_or(&sc.path)
+                            .to_string(),
+                        uninstall_cmd: None,
+                        signer: sc.signer.clone(),
+                        evidence: ev,
+                        requires_admin: sc.is_public_desktop,
+                        likely_needs_safemode: false,
+                        parent_folder: None,
+                        extra: serde_json::json!({
+                            "target_path": sc.target_path,
+                            "arguments": sc.arguments,
+                            "created_at": sc.created_at,
+                            "is_public_desktop": sc.is_public_desktop,
+                        }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -767,23 +804,28 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    Some(browser_prod.id.clone()),
-                    browser_prod.display_name.clone(),
-                    ArtifactKind::UserProfileData,
-                    dir.path.clone(),
-                    format!("{} - 个人资料(书签/历史等)", browser_prod.display_name),
-                    None,
-                    dir.sample_signer.clone(),
-                    vec![Evidence {
-                        source: EvidenceSource::UserProfileGuard,
-                        detail: "命中浏览器个人资料保护规则，默认保留".to_string(),
-                        weight: 100,
-                    }],
-                    false,
-                    false,
-                    None,
-                    serde_json::json!({ "size_bytes": dir.size_bytes }),
-                    Some(ProtectionReason::BrowserUserData),
+                    FindingDraft {
+                        product_id: Some(browser_prod.id.clone()),
+                        product_name: browser_prod.display_name.clone(),
+                        kind: ArtifactKind::UserProfileData,
+                        target: dir.path.clone(),
+                        display_name: format!(
+                            "{} - 个人资料(书签/历史等)",
+                            browser_prod.display_name
+                        ),
+                        uninstall_cmd: None,
+                        signer: dir.sample_signer.clone(),
+                        evidence: vec![Evidence {
+                            source: EvidenceSource::UserProfileGuard,
+                            detail: "命中浏览器个人资料保护规则，默认保留".to_string(),
+                            weight: 100,
+                        }],
+                        requires_admin: false,
+                        likely_needs_safemode: false,
+                        parent_folder: None,
+                        extra: serde_json::json!({ "size_bytes": dir.size_bytes }),
+                        forced_protection: Some(ProtectionReason::BrowserUserData),
+                    },
                 );
                 continue;
             }
@@ -817,23 +859,26 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标残留目录".to_string()),
-                    ArtifactKind::ProgramDirectory,
-                    dir.path.clone(),
-                    dir.path.clone(),
-                    None,
-                    dir.sample_signer.clone(),
-                    ev,
-                    low.contains("\\program files"),
-                    dir.has_uninstaller,
-                    None,
-                    serde_json::json!({
-                        "size_bytes": dir.size_bytes,
-                        "has_uninstaller": dir.has_uninstaller,
-                    }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "目标残留目录".to_string()),
+                        kind: ArtifactKind::ProgramDirectory,
+                        target: dir.path.clone(),
+                        display_name: dir.path.clone(),
+                        uninstall_cmd: None,
+                        signer: dir.sample_signer.clone(),
+                        evidence: ev,
+                        requires_admin: low.contains("\\program files"),
+                        likely_needs_safemode: dir.has_uninstaller,
+                        parent_folder: None,
+                        extra: serde_json::json!({
+                            "size_bytes": dir.size_bytes,
+                            "has_uninstaller": dir.has_uninstaller,
+                        }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -872,20 +917,23 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "缓存安装包".to_string()),
-                    ArtifactKind::CacheInstaller,
-                    inst.path.clone(),
-                    inst.filename.clone(),
-                    None,
-                    inst.signer.clone(),
-                    ev,
-                    inst.path.to_lowercase().contains("\\programdata\\"),
-                    false,
-                    None,
-                    serde_json::json!({ "size_bytes": inst.size_bytes }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "缓存安装包".to_string()),
+                        kind: ArtifactKind::CacheInstaller,
+                        target: inst.path.clone(),
+                        display_name: inst.filename.clone(),
+                        uninstall_cmd: None,
+                        signer: inst.signer.clone(),
+                        evidence: ev,
+                        requires_admin: inst.path.to_lowercase().contains("\\programdata\\"),
+                        likely_needs_safemode: false,
+                        parent_folder: None,
+                        extra: serde_json::json!({ "size_bytes": inst.size_bytes }),
+                        forced_protection: None,
+                    },
                 );
             }
         }
@@ -908,24 +956,27 @@ pub fn scan_snapshot(
                     &mut findings,
                     &mut seq,
                     pack,
-                    prod.map(|p| p.id.clone()),
-                    prod.map(|p| p.display_name.clone())
-                        .unwrap_or_else(|| "目标注册表残留".to_string()),
-                    ArtifactKind::RegistryLeftover,
-                    reg.key_path.clone(),
-                    reg.key_path.clone(),
-                    None,
-                    None,
-                    vec![Evidence {
-                        source: EvidenceSource::ProductNameMatch,
-                        detail: format!("注册表残留键值: {}", reg.value_summary),
-                        weight: 45,
-                    }],
-                    reg.key_path.to_uppercase().starts_with("HKLM"),
-                    false,
-                    None,
-                    serde_json::json!({ "values": reg.value_summary }),
-                    None,
+                    FindingDraft {
+                        product_id: prod.map(|p| p.id.clone()),
+                        product_name: prod
+                            .map(|p| p.display_name.clone())
+                            .unwrap_or_else(|| "目标注册表残留".to_string()),
+                        kind: ArtifactKind::RegistryLeftover,
+                        target: reg.key_path.clone(),
+                        display_name: reg.key_path.clone(),
+                        uninstall_cmd: None,
+                        signer: None,
+                        evidence: vec![Evidence {
+                            source: EvidenceSource::ProductNameMatch,
+                            detail: format!("注册表残留键值: {}", reg.value_summary),
+                            weight: 45,
+                        }],
+                        requires_admin: reg.key_path.to_uppercase().starts_with("HKLM"),
+                        likely_needs_safemode: false,
+                        parent_folder: None,
+                        extra: serde_json::json!({ "values": reg.value_summary }),
+                        forced_protection: None,
+                    },
                 );
             }
         }

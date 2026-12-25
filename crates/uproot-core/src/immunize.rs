@@ -120,10 +120,7 @@ pub fn generate_wdac_xml(pack: &RulePack, mode: ImmunizationMode) -> String {
             sid = sid,
             name = xml_escape(pub_pat),
         ));
-        signer_refs.push_str(&format!(
-            "        <DeniedSigner SignerId=\"{}\" />\n",
-            sid
-        ));
+        signer_refs.push_str(&format!("        <DeniedSigner SignerId=\"{}\" />\n", sid));
     }
 
     let audit_rule = if mode == ImmunizationMode::Audit {
@@ -206,7 +203,12 @@ fn publisher_patterns_for_target(profile: &TargetProfile) -> Vec<String> {
     for key in ["O=", "CN="] {
         if let Some(pos) = subject.find(key) {
             let rest = &subject[pos + key.len()..];
-            let value = rest.split(',').next().unwrap_or(rest).trim().trim_matches('"');
+            let value = rest
+                .split(',')
+                .next()
+                .unwrap_or(rest)
+                .trim()
+                .trim_matches('"');
             if !value.is_empty() {
                 parts.push(value.to_string());
             }
@@ -452,7 +454,12 @@ pub fn apply_immunization(
     fs::create_dir_all(&opts.output_dir)?;
 
     let mut thumbprints = Vec::new();
-    for raw in pack.publishers.blocked_thumbprints.iter().chain(opts.block_certs.iter()) {
+    for raw in pack
+        .publishers
+        .blocked_thumbprints
+        .iter()
+        .chain(opts.block_certs.iter())
+    {
         let norm = normalize_and_validate_thumbprint(raw)?;
         if !thumbprints.contains(&norm) {
             thumbprints.push(norm);
@@ -462,7 +469,9 @@ pub fn apply_immunization(
     let state_id = Uuid::new_v4().to_string();
     let applocker_xml_path = if opts.enable_applocker {
         let xml = generate_applocker_xml(pack, opts.mode.clone());
-        let p = opts.output_dir.join(format!("applocker-{}.xml", &pack.meta.id));
+        let p = opts
+            .output_dir
+            .join(format!("applocker-{}.xml", &pack.meta.id));
         fs::write(&p, xml)?;
         Some(p.display().to_string())
     } else {

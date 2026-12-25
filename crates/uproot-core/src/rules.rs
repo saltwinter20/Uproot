@@ -105,6 +105,12 @@ impl RulePack {
             Regex::new(&format!("(?i){}", pat))
                 .with_context(|| format!("无效的 cache_installer_regex: {}", pat))?;
         }
+        for prefix in &self.persistence.directory_prefixes {
+            let trimmed = prefix.trim().trim_matches(['\\', '/']);
+            if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.contains("..") {
+                anyhow::bail!("无效或过宽的 directory_prefix: '{}'", prefix);
+            }
+        }
         for tp in &self.publishers.blocked_thumbprints {
             let cleaned = tp.trim().replace(' ', "");
             let valid_len = cleaned.len() == 40 || cleaned.len() == 64;
@@ -199,8 +205,8 @@ pub fn load_rule_packs(extra_paths: &[std::path::PathBuf]) -> Result<Vec<RulePac
     let mut packs = vec![RulePack::default_qihoo_360()?];
     for p in extra_paths {
         if p.is_dir() {
-            for entry in fs::read_dir(p)
-                .with_context(|| format!("读取规则目录失败: {}", p.display()))?
+            for entry in
+                fs::read_dir(p).with_context(|| format!("读取规则目录失败: {}", p.display()))?
             {
                 let entry = entry?;
                 let path = entry.path();

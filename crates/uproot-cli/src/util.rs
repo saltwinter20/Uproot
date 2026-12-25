@@ -1,6 +1,6 @@
 use anyhow::Result;
-use uproot_core::model::ScanReport;
 use std::path::{Path, PathBuf};
+use uproot_core::model::ScanReport;
 
 pub fn is_yes(input: &str) -> bool {
     matches!(
@@ -19,20 +19,22 @@ pub fn resolve_ids(report: &ScanReport, raw_ids: Vec<String>) -> Result<Vec<Stri
         if tok.is_empty() {
             continue;
         }
-        let id = if let Some(f) = report.findings.iter().find(|f| f.id.eq_ignore_ascii_case(tok)) {
+        let id = if let Some(f) = report
+            .findings
+            .iter()
+            .find(|f| f.id.eq_ignore_ascii_case(tok))
+        {
             f.id.clone()
         } else if let Ok(n) = tok.parse::<usize>() {
-            if n >= 1 && n <= total {
-                report.findings[n - 1].id.clone()
+            if let Some(f) = n.checked_sub(1).and_then(|idx| report.findings.get(idx)) {
+                f.id.clone()
             } else {
                 anyhow::bail!(
                     "编号 {n} 超出范围（可用序号 1..={total}，或完整编号如 qihoo-360-0008）"
                 );
             }
         } else {
-            anyhow::bail!(
-                "找不到编号: {tok}（可用序号 1..={total}，或完整编号如 qihoo-360-0008）"
-            );
+            anyhow::bail!("找不到编号: {tok}（可用序号 1..={total}，或完整编号如 qihoo-360-0008）");
         };
         if !resolved.contains(&id) {
             resolved.push(id);
@@ -73,8 +75,7 @@ pub fn find_latest_manifest() -> Result<PathBuf> {
     let mut found = Vec::new();
     collect(root, &mut found);
     found.sort_by_key(|(modified, _)| *modified);
-    found
-        .pop()
-        .map(|(_, path)| path)
-        .ok_or_else(|| anyhow::anyhow!("在 ./uproot-backups 下未找到 manifest.json；请用 --manifest 指定路径"))
+    found.pop().map(|(_, path)| path).ok_or_else(|| {
+        anyhow::anyhow!("在 ./uproot-backups 下未找到 manifest.json；请用 --manifest 指定路径")
+    })
 }

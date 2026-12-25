@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use uproot_core::executor::short_id;
 use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
 use uproot_core::immunize::{
     apply_immunization, apply_target_immunization, extract_cert, generate_applocker_xml,
@@ -21,7 +23,7 @@ use uproot_core::target::{
 };
 use uproot_core::verifier::verify_after_removal;
 use uproot_core::watch::inspect_recent_forensics;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize)]
@@ -56,9 +58,30 @@ struct SafeModePrepareResult {
     used_uac_worker: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PickKind {
+    File,
+    Folder,
+}
+
+#[cfg(windows)]
+fn immunization_mode_arg(mode: &ImmunizationMode) -> &'static str {
+    match mode {
+        ImmunizationMode::Audit => "audit",
+        ImmunizationMode::Enforce => "enforce",
+    }
+}
+
+fn verify_matches_remove(verify: &VerifyReport, remove: Option<&RemoveReport>) -> bool {
+    remove
+        .map(|r| r.report_id == verify.previous_remove_report_id)
+        .unwrap_or(false)
+}
+
 #[derive(Serialize)]
 struct ImmunizationPreview {
-    mode: String,
+    mode: ImmunizationMode,
     applocker_xml: Option<String>,
     wdac_xml: Option<String>,
     thumbprints: Vec<String>,
@@ -118,7 +141,11 @@ fn save_session<T: Serialize>(name: &str, value: &T) -> Result<(), String> {
 
 fn clear_session_files(names: &[&str]) {
     for name in names {
-        let _ = std::fs::remove_file(session_path(name));
+        if let Err(err) = std::fs::remove_file(session_path(name)) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("[uproot] 警告：清理会话文件 {name} 失败: {err}");
+            }
+        }
     }
 }
 
@@ -189,12 +216,8 @@ fn load_last_session() -> Result<LastSession, String> {
     });
     let remove: Option<RemoveReport> =
         read_session::<RemoveReport>("remove.json").filter(|r| !r.dry_run);
-    let verify: Option<VerifyReport> = read_session::<VerifyReport>("verify.json").filter(|v| {
-        remove
-            .as_ref()
-            .map(|r| r.report_id == v.previous_remove_report_id)
-            .unwrap_or(false)
-    });
+    let verify: Option<VerifyReport> =
+        read_session::<VerifyReport>("verify.json").filter(|v| verify_matches_remove(v, remove.as_ref()));
     Ok(LastSession {
         target,
         scan,
@@ -358,11 +381,6 @@ if ($p.ExitCode -ne 0) { throw "EXIT:$($p.ExitCode)" }
     Ok(())
 }
 
-#[cfg(not(windows))]
-fn run_cli_elevated(_cli_exe: &Path, _args: &[String]) -> Result<(), String> {
-    Err("UAC 提权子进程调用仅在 Windows 平台可用".to_string())
-}
-
 #[tauri::command]
 fn get_system_status() -> Result<SystemStatus, String> {
     let adapter = default_adapter();
@@ -447,8 +465,8 @@ fn execute_cleanup_plan(plan: CleanupPlan, dry_run: bool) -> Result<RemoveReport
                 .to_string()
         })?;
         let jobs_dir = base.join("jobs");
-        let plan_path = jobs_dir.join(format!("plan-{}.json", &plan.plan_id[..8]));
-        let out_path = jobs_dir.join(format!("remove-{}.json", &plan.plan_id[..8]));
+        let plan_path = jobs_dir.join(format!("plan-{}.json", short_id(&plan.plan_id)));
+        let out_path = jobs_dir.join(format!("remove-{}.json", short_id(&plan.plan_id)));
         write_json(&plan_path, &plan).map_err(|e| e.to_string())?;
         let args = vec![
             "remove".to_string(),
@@ -580,7 +598,7 @@ fn extract_cert_info(file_path: String) -> Result<CertInfo, String> {
 #[tauri::command]
 fn preview_immunization(
     rule_pack_id: String,
-    mode: String,
+    mode: ImmunizationMode,
     applocker: bool,
     wdac: bool,
     thumbprints: Vec<String>,
@@ -591,26 +609,20 @@ fn preview_immunization(
         .find(|p| p.meta.id == rule_pack_id)
         .ok_or_else(|| format!("找不到规则包: {}", rule_pack_id))?;
 
-    let imm_mode = if mode == "enforce" {
-        ImmunizationMode::Enforce
-    } else {
-        ImmunizationMode::Audit
-    };
-
     let mut validated_tps = Vec::new();
     for raw in thumbprints {
         validated_tps.push(normalize_and_validate_thumbprint(&raw).map_err(|e| e.to_string())?);
     }
 
     Ok(ImmunizationPreview {
-        mode,
+        mode: mode.clone(),
         applocker_xml: if applocker {
-            Some(generate_applocker_xml(pack, imm_mode.clone()))
+            Some(generate_applocker_xml(pack, mode.clone()))
         } else {
             None
         },
         wdac_xml: if wdac {
-            Some(generate_wdac_xml(pack, imm_mode))
+            Some(generate_wdac_xml(pack, mode))
         } else {
             None
         },
@@ -624,7 +636,7 @@ fn preview_immunization(
 #[tauri::command]
 fn apply_immunization_cmd(
     rule_pack_id: String,
-    mode: String,
+    mode: ImmunizationMode,
     applocker: bool,
     wdac: bool,
     thumbprints: Vec<String>,
@@ -648,7 +660,7 @@ fn apply_immunization_cmd(
             "--rule-pack".to_string(),
             rule_pack_id,
             "--mode".to_string(),
-            mode,
+            immunization_mode_arg(&mode).to_string(),
             "--out-dir".to_string(),
             out_dir.display().to_string(),
             "--confirm".to_string(),
@@ -676,16 +688,11 @@ fn apply_immunization_cmd(
         .iter()
         .find(|p| p.meta.id == rule_pack_id)
         .ok_or_else(|| format!("找不到规则包: {}", rule_pack_id))?;
-    let imm_mode = if mode == "enforce" {
-        ImmunizationMode::Enforce
-    } else {
-        ImmunizationMode::Audit
-    };
     let state = apply_immunization(
         adapter.as_ref(),
         pack,
         &ApplyImmunizeOptions {
-            mode: imm_mode,
+            mode,
             block_certs: validated_tps,
             enable_applocker: applocker,
             enable_wdac: wdac,
@@ -779,22 +786,20 @@ fn list_target_candidates() -> Result<TargetCandidateList, String> {
 
 #[tauri::command]
 fn pick_path(
-    kind: String,
+    kind: PickKind,
     title: Option<String>,
     filter: Option<String>,
 ) -> Result<Option<String>, String> {
-    let dialog_title = title.unwrap_or_else(|| {
-        if kind == "folder" {
-            "选择文件夹".to_string()
-        } else {
-            "选择文件".to_string()
-        }
+    let dialog_title = title.unwrap_or_else(|| match kind {
+        PickKind::Folder => "选择文件夹".to_string(),
+        PickKind::File => "选择文件".to_string(),
     });
 
     #[cfg(windows)]
     {
-        let script = if kind == "folder" {
-            r#"
+        let script = match kind {
+            PickKind::Folder => {
+                r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
@@ -804,8 +809,9 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     Write-Output $dlg.SelectedPath
 }
 "#
-        } else {
-            r#"
+            }
+            PickKind::File => {
+                r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.OpenFileDialog
@@ -818,6 +824,7 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     Write-Output $dlg.FileName
 }
 "#
+            }
         };
         let mut utf16 = Vec::with_capacity(script.len() * 2);
         for u in script.encode_utf16() {
@@ -842,20 +849,19 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             return Ok(None);
         }
         let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        return Ok(if selected.is_empty() {
+        Ok(if selected.is_empty() {
             None
         } else {
             Some(selected)
-        });
+        })
     }
 
     #[cfg(target_os = "macos")]
     {
         let escaped_title = dialog_title.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = if kind == "folder" {
-            format!("POSIX path of (choose folder with prompt \"{escaped_title}\")")
-        } else {
-            format!("POSIX path of (choose file with prompt \"{escaped_title}\")")
+        let script = match kind {
+            PickKind::Folder => format!("POSIX path of (choose folder with prompt \"{escaped_title}\")"),
+            PickKind::File => format!("POSIX path of (choose file with prompt \"{escaped_title}\")"),
         };
         let _ = filter;
         let output = std::process::Command::new("osascript")
@@ -866,11 +872,11 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             return Ok(None);
         }
         let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        return Ok(if selected.is_empty() {
+        Ok(if selected.is_empty() {
             None
         } else {
             Some(selected)
-        });
+        })
     }
 
     #[cfg(all(not(windows), not(target_os = "macos")))]
@@ -892,23 +898,18 @@ fn run_target_verify(previous: RemoveReport, profile: TargetProfile) -> Result<V
 #[tauri::command]
 fn preview_target_immunization(
     profile: TargetProfile,
-    mode: String,
+    mode: ImmunizationMode,
     applocker: bool,
     wdac: bool,
     block_cert: bool,
 ) -> Result<ImmunizationPreview, String> {
-    let imm_mode = if mode == "enforce" {
-        ImmunizationMode::Enforce
-    } else {
-        ImmunizationMode::Audit
-    };
     let applocker_xml = if applocker {
-        Some(generate_target_applocker_xml(&profile, imm_mode.clone()))
+        Some(generate_target_applocker_xml(&profile, mode.clone()))
     } else {
         None
     };
     let wdac_xml = if wdac {
-        Some(generate_target_wdac_xml(&profile, imm_mode))
+        Some(generate_target_wdac_xml(&profile, mode.clone()))
     } else {
         None
     };
@@ -931,7 +932,7 @@ fn preview_target_immunization(
 #[tauri::command]
 fn apply_target_immunization_cmd(
     profile: TargetProfile,
-    mode: String,
+    mode: ImmunizationMode,
     applocker: bool,
     wdac: bool,
     block_thumbprints: Vec<String>,
@@ -959,7 +960,7 @@ fn apply_target_immunization_cmd(
             "--profile".to_string(),
             profile_path.display().to_string(),
             "--mode".to_string(),
-            mode,
+            immunization_mode_arg(&mode).to_string(),
             "--out-dir".to_string(),
             out_dir.display().to_string(),
             "--confirm".to_string(),
@@ -982,16 +983,11 @@ fn apply_target_immunization_cmd(
         });
     }
 
-    let imm_mode = if mode == "enforce" {
-        ImmunizationMode::Enforce
-    } else {
-        ImmunizationMode::Audit
-    };
     let state = apply_target_immunization(
         adapter.as_ref(),
         &profile,
         &ApplyImmunizeOptions {
-            mode: imm_mode,
+            mode,
             block_certs: validated_tps,
             enable_applocker: applocker,
             enable_wdac: wdac,
@@ -1008,7 +1004,7 @@ fn apply_target_immunization_cmd(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    if let Err(err) = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_system_status,
             list_rule_packs,
@@ -1036,5 +1032,81 @@ pub fn run() {
             apply_target_immunization_cmd,
         ])
         .run(tauri::generate_context!())
-        .expect("启动 Tauri 应用失败");
+    {
+        eprintln!("[uproot] 启动 Tauri 应用失败: {err}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use uproot_core::executor::short_id;
+
+    #[test]
+    fn immunization_mode_rejects_typos() {
+        assert_eq!(
+            serde_json::from_str::<ImmunizationMode>("\"audit\"").unwrap(),
+            ImmunizationMode::Audit
+        );
+        assert_eq!(
+            serde_json::from_str::<ImmunizationMode>("\"enforce\"").unwrap(),
+            ImmunizationMode::Enforce
+        );
+        assert!(serde_json::from_str::<ImmunizationMode>("\"enfoce\"").is_err());
+        assert!(serde_json::from_str::<ImmunizationMode>("\"AUDIT\"").is_err());
+    }
+
+    #[test]
+    fn pick_kind_rejects_unknown_values() {
+        assert_eq!(
+            serde_json::from_str::<PickKind>("\"file\"").unwrap(),
+            PickKind::File
+        );
+        assert_eq!(
+            serde_json::from_str::<PickKind>("\"folder\"").unwrap(),
+            PickKind::Folder
+        );
+        assert!(serde_json::from_str::<PickKind>("\"dir\"").is_err());
+    }
+
+    #[test]
+    fn short_id_handles_empty_short_and_utf8_ids() {
+        assert_eq!(short_id(""), "");
+        assert_eq!(short_id("abc"), "abc");
+        assert_eq!(short_id("1234567890"), "12345678");
+        assert_eq!(short_id("清理计划一二三四五六"), "清理计划一二三四");
+    }
+
+    #[test]
+    fn verify_session_must_match_remove_report_id() {
+        let remove = RemoveReport {
+            report_id: "rem-current".to_string(),
+            created_at: Utc::now(),
+            plan_id: "plan-1".to_string(),
+            dry_run: false,
+            is_safemode: false,
+            backup_manifest_path: None,
+            outcomes: Vec::new(),
+            deferred_items: Vec::new(),
+            reboot_recommended: false,
+            safemode_recommended: false,
+        };
+        let matching = VerifyReport {
+            created_at: Utc::now(),
+            previous_remove_report_id: "rem-current".to_string(),
+            fresh_scan_report_id: "scan-2".to_string(),
+            entries: Vec::new(),
+            warnings: Vec::new(),
+            summary_clean: true,
+        };
+        let stale = VerifyReport {
+            previous_remove_report_id: "rem-old".to_string(),
+            ..matching.clone()
+        };
+        assert!(verify_matches_remove(&matching, Some(&remove)));
+        assert!(!verify_matches_remove(&stale, Some(&remove)));
+        assert!(!verify_matches_remove(&matching, None));
+    }
 }

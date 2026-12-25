@@ -119,10 +119,16 @@ pub enum ProtectionReason {
 impl ProtectionReason {
     pub fn label_zh(&self) -> &'static str {
         match self {
-            ProtectionReason::BrowserUserData => "不删除：浏览器个人资料（书签/历史/密码），默认保护",
-            ProtectionReason::SystemDriverOrProtected => "不删除：涉及系统级驱动或受保护项，请核验后处理",
+            ProtectionReason::BrowserUserData => {
+                "不删除：浏览器个人资料（书签/历史/密码），默认保护"
+            }
+            ProtectionReason::SystemDriverOrProtected => {
+                "不删除：涉及系统级驱动或受保护项，请核验后处理"
+            }
             ProtectionReason::UncertainIdentity => "不删除：证据不足，无法确认为目标软件",
-            ProtectionReason::RequiresOfficialUninstallFirst => "先正常卸载：建议优先调用官方卸载器",
+            ProtectionReason::RequiresOfficialUninstallFirst => {
+                "先正常卸载：建议优先调用官方卸载器"
+            }
             ProtectionReason::OutsideAllowedScope => "不删除：超出允许清理路径范围",
         }
     }
@@ -154,7 +160,12 @@ pub struct Finding {
 impl Finding {
     pub fn compute_fingerprint(kind: ArtifactKind, target: &str, signer: Option<&str>) -> String {
         let mut hasher = Sha256::new();
-        hasher.update(format!("{:?}|{}|{}", kind, target.to_lowercase(), signer.unwrap_or("")));
+        hasher.update(format!(
+            "{:?}|{}|{}",
+            kind,
+            target.to_lowercase(),
+            signer.unwrap_or("")
+        ));
         hex::encode(hasher.finalize())
     }
 }

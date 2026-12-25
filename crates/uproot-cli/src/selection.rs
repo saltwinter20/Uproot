@@ -43,8 +43,8 @@ pub fn select_removable(
                 for raw in tokens {
                     let tok = raw.trim().trim_start_matches('#');
                     let finding = if let Ok(n) = tok.parse::<usize>() {
-                        if n >= 1 && n <= report.findings.len() {
-                            Some((n, &report.findings[n - 1]))
+                        if let Some(f) = n.checked_sub(1).and_then(|idx| report.findings.get(idx)) {
+                            Some((n, f))
                         } else {
                             render::warn(&format!(
                                 "序号 {n} 超出范围（可用 1..={}），已忽略。",

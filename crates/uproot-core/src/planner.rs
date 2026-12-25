@@ -162,5 +162,8 @@ pub fn verify_plan_integrity(plan: &CleanupPlan) -> Result<()> {
 }
 
 fn normalize_path(p: &str) -> String {
-    p.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    p.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
 }

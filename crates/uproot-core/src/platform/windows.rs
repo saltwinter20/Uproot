@@ -1,6 +1,4 @@
-use crate::model::{
-    ArtifactKind, CertInfo, ForensicEvent, ImmunizationMode, ImmunizationState,
-};
+use crate::model::{ArtifactKind, CertInfo, ForensicEvent, ImmunizationMode, ImmunizationState};
 use crate::platform::{
     CacheInstallerRecord, ComExtensionRecord, DirectoryRecord, DriverRecord, InstalledAppRecord,
     PathInspection, ProcessRecord, RegistryLeftoverRecord, RemovalError, RunKeyRecord,
@@ -65,7 +63,11 @@ fn run_ps_opts(script: &str, envs: &[(&str, &str)], stream_stderr: bool) -> Resu
     ]);
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
-    cmd.stderr(if stream_stderr { Stdio::inherit() } else { Stdio::piped() });
+    cmd.stderr(if stream_stderr {
+        Stdio::inherit()
+    } else {
+        Stdio::piped()
+    });
     for (k, v) in envs {
         cmd.env(k, v);
     }
@@ -89,7 +91,13 @@ fn run_cmd(program: &str, args: &[&str]) -> Result<std::process::Output> {
 
 fn sanitize_filename(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .take(64)
         .collect()
 }
@@ -617,7 +625,8 @@ Set-Content -LiteralPath $env:UPROOT_OUT -Value $xml -Encoding UTF8
             }
             ArtifactKind::RunKey => {
                 let out_file = backup_dir.join(format!("{}.json", stem));
-                let payload = serde_json::json!({ "kind": kind, "target": target, "ts": Utc::now() });
+                let payload =
+                    serde_json::json!({ "kind": kind, "target": target, "ts": Utc::now() });
                 fs::write(&out_file, serde_json::to_vec_pretty(&payload)?)?;
                 Ok(Some(out_file.display().to_string()))
             }
@@ -917,7 +926,11 @@ if ($t -match '^(\d+):(.+)$') {
             Ok(out) => {
                 // `deletevalue` fails when the value is already absent; only treat
                 // it as an error if safeboot is still present in the boot store.
-                if self.query_boot_state().map(|s| s == "normal").unwrap_or(false) {
+                if self
+                    .query_boot_state()
+                    .map(|s| s == "normal")
+                    .unwrap_or(false)
+                {
                     Ok(())
                 } else {
                     anyhow::bail!(
@@ -1148,7 +1161,10 @@ $events | ConvertTo-Json -Depth 4 -Compress
                                 timestamp: Utc::now(),
                                 event_type: "shortcut_created".to_string(),
                                 path_or_name: p.display().to_string(),
-                                detail: format!("桌面检测到新快捷方式，近期启动进程快照: {}", proc_hint),
+                                detail: format!(
+                                    "桌面检测到新快捷方式，近期启动进程快照: {}",
+                                    proc_hint
+                                ),
                                 actor_pid: None,
                                 actor_name: None,
                                 actor_path: None,
@@ -1173,7 +1189,11 @@ $events | ConvertTo-Json -Depth 4 -Compress
                             item.get("ProcessId").and_then(|v| v.as_u64()),
                             item.get("Name").and_then(|v| v.as_str()),
                         ) {
-                            known_pids.entry(pid as u32).or_insert_with(|| name.to_string());
+                            if let Ok(pid_u32) = u32::try_from(pid) {
+                                known_pids
+                                    .entry(pid_u32)
+                                    .or_insert_with(|| name.to_string());
+                            }
                         }
                     }
                 }
@@ -1265,10 +1285,12 @@ if ($inputPath -and (Test-Path -LiteralPath $inputPath)) {
 $res | ConvertTo-Json -Compress
 "#;
         let out = run_ps(script, &[("UPROOT_PATH", path)])?;
-        Ok(serde_json::from_str(&out).unwrap_or_else(|_| PathInspection {
-            input_path: path.to_string(),
-            ..Default::default()
-        }))
+        Ok(
+            serde_json::from_str(&out).unwrap_or_else(|_| PathInspection {
+                input_path: path.to_string(),
+                ..Default::default()
+            }),
+        )
     }
 
     fn find_installer_candidates(&self, hints: &SearchHints) -> Result<Vec<CacheInstallerRecord>> {

@@ -1,6 +1,4 @@
-use crate::model::{
-    ArtifactKind, CertInfo, ForensicEvent, ImmunizationMode, ImmunizationState,
-};
+use crate::model::{ArtifactKind, CertInfo, ForensicEvent, ImmunizationMode, ImmunizationState};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;

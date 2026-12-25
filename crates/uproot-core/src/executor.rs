@@ -9,6 +9,12 @@ use std::fs;
 use std::path::Path;
 use uuid::Uuid;
 
+/// Returns a safe prefix of up to 8 Unicode scalar values without panicking
+/// on short or multi-byte UTF-8 IDs.
+pub fn short_id(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
 pub struct ExecuteOptions {
     pub dry_run: bool,
     pub backup_root: std::path::PathBuf,
@@ -33,7 +39,7 @@ pub fn execute_plan(
 
     let backup_dir = opts
         .backup_root
-        .join(format!("backup-{}", &plan.plan_id[..8]));
+        .join(format!("backup-{}", short_id(&plan.plan_id)));
 
     if !opts.dry_run {
         fs::create_dir_all(&backup_dir)?;
@@ -77,11 +83,22 @@ pub fn execute_plan(
             continue;
         }
 
-        // Backup first (best effort, never silently drop metadata)
-        let backup_ref = adapter
-            .backup_artifact(item.kind, &item.target, &backup_dir)
-            .ok()
-            .flatten();
+        // Backup first: never silently proceed with destructive removal if backup fails.
+        let backup_ref = match adapter.backup_artifact(item.kind, &item.target, &backup_dir) {
+            Ok(bref) => bref,
+            Err(err) => {
+                outcomes.push(ActionOutcome {
+                    finding_id: item.id.clone(),
+                    kind: item.kind,
+                    target: item.target.clone(),
+                    status: ActionStatus::Failed,
+                    message: format!("备份失败，已中止删除以防数据丢失: {err}"),
+                    backup_ref: None,
+                    timestamp: Utc::now(),
+                });
+                continue;
+            }
+        };
 
         backup_items.push(BackupItem {
             backup_id: Uuid::new_v4().to_string(),

@@ -1,5 +1,6 @@
 use crate::{render, selection, util};
 use anyhow::Result;
+use std::path::{Path, PathBuf};
 use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
 use uproot_core::immunize::{
     apply_immunization, apply_target_immunization, extract_cert, rollback_immunization,
@@ -20,7 +21,6 @@ use uproot_core::target::{
 };
 use uproot_core::verifier::verify_after_removal;
 use uproot_core::watch::{inspect_recent_forensics, monitor_live};
-use std::path::{Path, PathBuf};
 
 const SCAN_PATH: &str = "uproot-scan.json";
 const TARGET_PATH: &str = "uproot-target.json";
@@ -231,8 +231,8 @@ pub fn run(adapter: &dyn SystemAdapter, packs: &[RulePack], verbose: bool) -> Re
 }
 
 fn base_name(path: &str) -> &str {
-    path.trim_end_matches(|c| c == '\\' || c == '/')
-        .rsplit(|c| c == '\\' || c == '/')
+    path.trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
         .next()
         .unwrap_or(path)
 }
@@ -242,7 +242,9 @@ fn base_name(path: &str) -> &str {
 // ---------------------------------------------------------------------------
 
 fn action_target_input(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
-    render::info("可将桌面快捷方式拖入终端窗口（Windows Terminal 会自动粘贴路径），或直接复制路径粘贴。");
+    render::info(
+        "可将桌面快捷方式拖入终端窗口（Windows Terminal 会自动粘贴路径），或直接复制路径粘贴。",
+    );
     render::info("支持 .lnk / .url / .exe / 文件夹路径；留空返回主菜单。");
     let Some(input) = render::ask_optional("目标路径")? else {
         return Ok(());
@@ -296,19 +298,18 @@ fn action_target_desktop(adapter: &dyn SystemAdapter, state: &mut ConsoleState) 
     if index == 0 {
         return Ok(());
     }
-    if index > shortcuts.len() {
+    let Some(sc) = index.checked_sub(1).and_then(|idx| shortcuts.get(idx)) else {
         render::warn("序号超出范围，已返回主菜单。");
         return Ok(());
-    }
-    let path = shortcuts[index - 1].path.clone();
+    };
+    let path = sc.path.clone();
     start_target_analysis(adapter, TargetSeed::Shortcut { path }, state)
 }
 
 fn action_target_installed(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
     render::progress("正在枚举已安装程序...");
     let (snapshot, _warnings) = adapter.collect_snapshot()?;
-    let Some(filter) =
-        render::ask_optional("输入名称或发布者关键词过滤（留空显示前 40 项）")?
+    let Some(filter) = render::ask_optional("输入名称或发布者关键词过滤（留空显示前 40 项）")?
     else {
         return Ok(());
     };
@@ -354,11 +355,10 @@ fn action_target_installed(adapter: &dyn SystemAdapter, state: &mut ConsoleState
     if index == 0 {
         return Ok(());
     }
-    if index > apps.len() {
+    let Some(app) = index.checked_sub(1).and_then(|idx| apps.get(idx)) else {
         render::warn("序号超出范围，已返回主菜单。");
         return Ok(());
-    }
-    let app = apps[index - 1];
+    };
     start_target_analysis(
         adapter,
         TargetSeed::InstalledApp {
@@ -373,7 +373,8 @@ fn action_target_installed(adapter: &dyn SystemAdapter, state: &mut ConsoleState
 fn action_target_process(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Result<()> {
     render::progress("正在枚举运行中进程...");
     let (snapshot, _warnings) = adapter.collect_snapshot()?;
-    let Some(filter) = render::ask_optional("输入进程名关键词过滤（留空显示前 40 项）")? else {
+    let Some(filter) = render::ask_optional("输入进程名关键词过滤（留空显示前 40 项）")?
+    else {
         return Ok(());
     };
     let filter_low = filter.trim().to_lowercase();
@@ -407,11 +408,10 @@ fn action_target_process(adapter: &dyn SystemAdapter, state: &mut ConsoleState) 
     if index == 0 {
         return Ok(());
     }
-    if index > procs.len() {
+    let Some(proc_rec) = index.checked_sub(1).and_then(|idx| procs.get(idx)) else {
         render::warn("序号超出范围，已返回主菜单。");
         return Ok(());
-    }
-    let proc_rec = procs[index - 1];
+    };
     start_target_analysis(
         adapter,
         TargetSeed::Process {
@@ -543,7 +543,11 @@ fn action_scan(
     let had_plan = state.plan.take().is_some();
     let had_target = state.target.take().is_some();
     if had_target {
-        let _ = std::fs::remove_file(TARGET_PATH);
+        if let Err(err) = std::fs::remove_file(TARGET_PATH) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                render::warn(&format!("清理旧目标档案失败: {err}"));
+            }
+        }
     }
     state.scan = Some(report);
     if had_plan {
@@ -702,7 +706,10 @@ fn action_verify(
         render::warn("还没有清理报告。请先执行“8 正式清理”，或确认 uproot-remove.json 存在。");
         return Ok(());
     }
-    let previous = state.remove.as_ref().expect("checked above");
+    let Some(previous) = state.remove.as_ref() else {
+        render::warn("还没有清理报告。请先执行“8 正式清理”，或确认 uproot-remove.json 存在。");
+        return Ok(());
+    };
     render::progress("正在重新扫描系统并对比复检结果...");
     let fresh = if let Some(analysis) = state.target.as_ref() {
         scan_target(adapter, &analysis.profile)?
@@ -840,14 +847,19 @@ fn action_safemode(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Res
                     render::warn("没有可用的清理报告，请先执行“8 正式清理”。");
                     continue;
                 }
-                let previous = state.remove.as_ref().expect("checked above");
+                let Some(previous) = state.remove.as_ref() else {
+                    render::warn("没有可用的清理报告，请先执行“8 正式清理”。");
+                    continue;
+                };
                 if previous.deferred_items.is_empty() {
                     render::info("当前清理报告中没有需要安全模式处理的锁定项。");
                     continue;
                 }
                 let arm = choice.trim() == "2";
                 if arm && !adapter.is_admin() {
-                    render::warn("写入 safeboot 启动项需要管理员权限，请以管理员身份重新打开控制台。");
+                    render::warn(
+                        "写入 safeboot 启动项需要管理员权限，请以管理员身份重新打开控制台。",
+                    );
                     continue;
                 }
                 if arm {
@@ -889,14 +901,14 @@ fn action_safemode(adapter: &dyn SystemAdapter, state: &mut ConsoleState) -> Res
 // Immunization
 // ---------------------------------------------------------------------------
 
-fn choose_pack<'a>(packs: &'a [RulePack]) -> Result<Option<&'a RulePack>> {
-    match packs.len() {
-        0 => {
+fn choose_pack(packs: &[RulePack]) -> Result<Option<&RulePack>> {
+    match packs.first() {
+        None => {
             render::warn("未加载任何规则包。");
             Ok(None)
         }
-        1 => Ok(Some(&packs[0])),
-        _ => {
+        Some(only) if packs.len() == 1 => Ok(Some(only)),
+        Some(_) => {
             render::info("可用规则包:");
             for (i, p) in packs.iter().enumerate() {
                 render::info(&format!("{}. {} (v{})", i + 1, p.meta.name, p.meta.version));
@@ -905,8 +917,8 @@ fn choose_pack<'a>(packs: &'a [RulePack]) -> Result<Option<&'a RulePack>> {
                 return Ok(None);
             };
             let idx = line.trim().parse::<usize>().unwrap_or(1);
-            if idx >= 1 && idx <= packs.len() {
-                Ok(Some(&packs[idx - 1]))
+            if let Some(pack) = idx.checked_sub(1).and_then(|i| packs.get(i)) {
+                Ok(Some(pack))
             } else {
                 render::warn("无效规则包序号。");
                 Ok(None)
@@ -937,16 +949,8 @@ fn action_immunize(
             render::info(&format!(
                 "当前目标: {}（发布者: {} · 签名: {}）",
                 analysis.profile.display_name,
-                analysis
-                    .profile
-                    .company_name
-                    .as_deref()
-                    .unwrap_or("未知"),
-                analysis
-                    .profile
-                    .signer_status
-                    .as_deref()
-                    .unwrap_or("未知")
+                analysis.profile.company_name.as_deref().unwrap_or("未知"),
+                analysis.profile.signer_status.as_deref().unwrap_or("未知")
             ));
         } else {
             render::info("当前未分析目标；选项 1-2 需先分析目标（主菜单 1-4）。");
@@ -1003,7 +1007,9 @@ fn action_immunize(
                     }
                     render::warn("即将按当前目标生成并写入 AppLocker + WDAC 策略防护。");
                     if mode == ImmunizationMode::Enforce {
-                        render::warn("Enforce 强制拦截可能影响正常软件运行，建议先使用 Audit 审计模式验证。");
+                        render::warn(
+                            "Enforce 强制拦截可能影响正常软件运行，建议先使用 Audit 审计模式验证。",
+                        );
                     }
                     let answer = render::ask("确认写入系统? [y/N]")?;
                     if !util::is_yes(&answer) {
@@ -1059,10 +1065,9 @@ fn action_immunize(
                         "e" | "enforce" => ImmunizationMode::Enforce,
                         _ => ImmunizationMode::Audit,
                     };
-                    let thumbprints = render::ask_optional(
-                        "可选：已核验证书指纹（逗号分隔，留空跳过）",
-                    )?
-                    .unwrap_or_default();
+                    let thumbprints =
+                        render::ask_optional("可选：已核验证书指纹（逗号分隔，留空跳过）")?
+                            .unwrap_or_default();
                     let certs: Vec<String> = thumbprints
                         .split(|c: char| c == ',' || c == '，' || c.is_whitespace())
                         .filter(|s| !s.trim().is_empty())
@@ -1100,7 +1105,9 @@ fn action_immunize(
             "5" => {
                 let state_path = Path::new(IMMUNIZE_DIR).join("immunization-state.json");
                 if !state_path.exists() {
-                    render::warn("未找到策略状态文件 ./uproot-immunize/immunization-state.json，无法回滚。");
+                    render::warn(
+                        "未找到策略状态文件 ./uproot-immunize/immunization-state.json，无法回滚。",
+                    );
                     continue;
                 }
                 render::warn("即将回滚此前应用的策略防护（证书黑名单 / AppLocker / WDAC）。");

@@ -29,13 +29,21 @@ pub fn is_en() -> bool {
 }
 
 pub fn set_lang(lang: Lang) {
-    CURRENT.store(match lang { Lang::En => 1, Lang::Zh => 0 }, Ordering::Relaxed);
+    CURRENT.store(
+        match lang {
+            Lang::En => 1,
+            Lang::Zh => 0,
+        },
+        Ordering::Relaxed,
+    );
 }
 
 pub fn toggle_lang() -> Lang {
     let next = if is_en() { Lang::Zh } else { Lang::En };
     set_lang(next);
-    let _ = save_lang(next);
+    if let Err(err) = save_lang(next) {
+        eprintln!("[uproot] 警告：保存语言偏好失败: {err}");
+    }
     next
 }
 
@@ -53,13 +61,22 @@ fn config_path() -> Option<std::path::PathBuf> {
     }
     #[cfg(windows)]
     if let Ok(appdata) = std::env::var("APPDATA") {
-        return Some(std::path::PathBuf::from(appdata).join("uproot").join("lang"));
+        return Some(
+            std::path::PathBuf::from(appdata)
+                .join("uproot")
+                .join("lang"),
+        );
     }
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         return Some(std::path::PathBuf::from(xdg).join("uproot").join("lang"));
     }
     if let Ok(home) = std::env::var("HOME") {
-        return Some(std::path::PathBuf::from(home).join(".config").join("uproot").join("lang"));
+        return Some(
+            std::path::PathBuf::from(home)
+                .join(".config")
+                .join("uproot")
+                .join("lang"),
+        );
     }
     None
 }
@@ -77,13 +94,23 @@ pub fn save_lang(lang: Lang) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, match lang { Lang::Zh => "zh", Lang::En => "en" })
+    std::fs::write(
+        path,
+        match lang {
+            Lang::Zh => "zh",
+            Lang::En => "en",
+        },
+    )
 }
 
 /// Resolve language from explicit argument, env vars, saved config, or OS locale.
 pub fn init_lang(explicit: Option<Lang>) -> Lang {
     let chosen = explicit
-        .or_else(|| std::env::var("UPROOT_LANG").ok().and_then(|v| parse_lang(&v)))
+        .or_else(|| {
+            std::env::var("UPROOT_LANG")
+                .ok()
+                .and_then(|v| parse_lang(&v))
+        })
         .or_else(load_saved_lang)
         .or_else(|| {
             let env = std::env::var("LC_ALL")
@@ -205,8 +232,14 @@ fn regex_rules() -> &'static Vec<(Regex, &'static str)> {
     static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     RULES.get_or_init(|| {
         let raw: Vec<(&str, &str)> = vec![
-            (r"(\d+) 项（可清理 (\d+) / 受保护 (\d+)）", "$1 item(s) (removable $2 / protected $3)"),
-            (r"成功 (\d+) / 安全模式 (\d+) / 失败 (\d+)", "Succeeded $1 / Safe Mode $2 / Failed $3"),
+            (
+                r"(\d+) 项（可清理 (\d+) / 受保护 (\d+)）",
+                "$1 item(s) (removable $2 / protected $3)",
+            ),
+            (
+                r"成功 (\d+) / 安全模式 (\d+) / 失败 (\d+)",
+                "Succeeded $1 / Safe Mode $2 / Failed $3",
+            ),
             (r"已勾选 (\d+) / (\d+) 项", "$1 / $2 selected"),
             (r"已执行 (\d+) 项", "$1 item(s) processed"),
             (r"已预览 (\d+) 项", "$1 item(s) previewed"),
@@ -230,7 +263,7 @@ fn regex_rules() -> &'static Vec<(Regex, &'static str)> {
             (r"(\d+) 条", "$1"),
         ];
         raw.into_iter()
-            .map(|(pat, rep)| (Regex::new(pat).expect("valid CLI i18n regex"), rep))
+            .filter_map(|(pat, rep)| Regex::new(pat).ok().map(|re| (re, rep)))
             .collect()
     })
 }
