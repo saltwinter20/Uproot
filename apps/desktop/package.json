@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit",
-    "lint": "eslint \"src/**/*.{ts,vue}\"",
+    "lint:guards": "node -e \"const fs=require('fs'),p=require('path');const bad=/eslint-disable|@ts-(ignore|expect-error|nocheck)/;const hits=[];const walk=d=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=p.join(d,e.name);if(e.isDirectory())walk(f);else if(/\\.(ts|vue)$/.test(e.name)){fs.readFileSync(f,'utf8').split(/\\r?\\n/).forEach((l,i)=>{if(bad.test(l))hits.push(f+':'+(i+1)+': '+l.trim())})}}};walk('src');if(hits.length){console.error('Forbidden lint/type bypass comments found:\\n'+hits.join('\\n'));process.exit(1)}\"",
+    "lint": "pnpm lint:guards && eslint \"src/**/*.{ts,vue}\"",
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "build": "vue-tsc --noEmit && vite build",
