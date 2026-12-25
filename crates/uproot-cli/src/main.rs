@@ -1,11 +1,12 @@
 mod console;
 mod guide;
+mod i18n;
 mod render;
 mod selection;
 mod util;
 
 use anyhow::Result;
-use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
 use uproot_core::immunize::{
     apply_immunization, extract_cert, rollback_immunization, ApplyImmunizeOptions,
@@ -44,6 +45,10 @@ struct Cli {
     #[arg(long, short, global = true)]
     verbose: bool,
 
+    /// 界面语言 / Interface language (auto / zh / en)
+    #[arg(long, value_enum, default_value = "auto", global = true)]
+    lang: LangArg,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -53,6 +58,13 @@ enum ColorArg {
     Auto,
     Always,
     Never,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum LangArg {
+    Auto,
+    Zh,
+    En,
 }
 
 impl ColorArg {
@@ -268,12 +280,72 @@ enum WatchCmd {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    // Resolve language before clap parses so --help can be localized too.
+    let mut explicit_lang = None;
+    for (idx, arg) in args.iter().enumerate() {
+        if let Some(text) = arg.to_str() {
+            if text == "--lang" {
+                if let Some(value) = args.get(idx + 1).and_then(|v| v.to_str()) {
+                    explicit_lang = i18n::parse_lang(value);
+                }
+            } else if let Some(value) = text.strip_prefix("--lang=") {
+                explicit_lang = i18n::parse_lang(value);
+            }
+        }
+    }
+    i18n::init_lang(explicit_lang);
+    let mut cmd = Cli::command();
+    if i18n::is_en() {
+        cmd = localize_clap_command(cmd);
+    }
+    let matches = cmd.get_matches_from(args);
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     cli.color.apply();
     if let Err(err) = run(cli) {
         render::error(&err);
         std::process::exit(1);
     }
+}
+
+/// Recursively translate clap metadata (about/help/flags) for English mode.
+fn localize_clap_command(cmd: clap::Command) -> clap::Command {
+    let mut cmd = cmd;
+    if let Some(about) = cmd.get_about().map(|s| s.to_string()) {
+        cmd = cmd.about(i18n::tr_doc(&about));
+    }
+    if let Some(long_about) = cmd.get_long_about().map(|s| s.to_string()) {
+        cmd = cmd.long_about(i18n::tr_doc(&long_about));
+    }
+    if let Some(after_help) = cmd.get_after_help().map(|s| s.to_string()) {
+        cmd = cmd.after_help(i18n::tr_doc(&after_help));
+    }
+    let args: Vec<(String, Option<String>, Option<String>)> = cmd
+        .get_arguments()
+        .map(|a| {
+            (
+                a.get_id().to_string(),
+                a.get_help().map(|s| s.to_string()),
+                a.get_long_help().map(|s| s.to_string()),
+            )
+        })
+        .collect();
+    for (id, help, long_help) in args {
+        cmd = cmd.mut_arg(id, |mut arg| {
+            if let Some(help) = help {
+                arg = arg.help(i18n::tr_doc(&help));
+            }
+            if let Some(long_help) = long_help {
+                arg = arg.long_help(i18n::tr_doc(&long_help));
+            }
+            arg
+        });
+    }
+    let subs: Vec<String> = cmd.get_subcommands().map(|s| s.get_name().to_string()).collect();
+    for name in subs {
+        cmd = cmd.mut_subcommand(name, |sub| localize_clap_command(sub));
+    }
+    cmd
 }
 
 fn run(cli: Cli) -> Result<()> {

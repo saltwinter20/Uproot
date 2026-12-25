@@ -194,6 +194,14 @@ pub fn run(adapter: &dyn SystemAdapter, packs: &[RulePack], verbose: bool) -> Re
                 });
                 continue;
             }
+            "l" | "lang" => {
+                let next = crate::i18n::toggle_lang();
+                render::info(match next {
+                    crate::i18n::Lang::En => "已切换界面语言为 English。",
+                    crate::i18n::Lang::Zh => "Switched interface language to 简体中文。",
+                });
+                continue;
+            }
             "1" => action_target_input(adapter, &mut state),
             "2" => action_target_desktop(adapter, &mut state),
             "3" => action_target_installed(adapter, &mut state),
@@ -210,7 +218,7 @@ pub fn run(adapter: &dyn SystemAdapter, packs: &[RulePack], verbose: bool) -> Re
             "14" => action_rules_status(adapter, packs, &mut state),
             "15" => action_restore(adapter, &mut state),
             _ => {
-                render::warn("无效选择，请输入 0-15 或 v。");
+                render::warn("无效选择，请输入 0-15、v 或 l。");
                 continue;
             }
         };

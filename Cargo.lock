@@ -680,6 +680,7 @@ dependencies = [
  "anstyle",
  "anyhow",
  "clap",
+ "regex",
  "serde_json",
  "uproot-core",
 ]

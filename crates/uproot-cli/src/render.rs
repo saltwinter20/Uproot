@@ -33,7 +33,11 @@ const RED_BOLD: Style = Style::new()
     .bold();
 
 macro_rules! out {
-    ($($arg:tt)*) => { anstream::println!($($arg)*) };
+    () => {{ anstream::println!(); }};
+    ($($arg:tt)*) => {{
+        let rendered = format!($($arg)*);
+        anstream::println!("{}", crate::i18n::tr(&rendered));
+    }};
 }
 
 fn paint(style: Style, text: &str) -> String {
@@ -64,6 +68,7 @@ pub fn path_arg(path: &Path) -> String {
 /// Print a dim progress line to stderr only when stderr is a terminal.
 pub fn progress(msg: &str) {
     if std::io::stderr().is_terminal() {
+        let msg = crate::i18n::tr(msg);
         let _ = anstream::eprintln!("{DIM}  … {msg}{DIM:#}");
     }
 }
@@ -456,12 +461,9 @@ pub fn console_menu(verbose: bool) {
     }
     out!(
         "    {BRAND} v{BRAND:#}  完整证据链显示（当前: {}）",
-        if verbose {
-            paint(GREEN, "开")
-        } else {
-            paint(DIM, "关")
-        }
+        if verbose { "开" } else { "关" }
     );
+    out!("    {BRAND} l{BRAND:#}  切换界面语言（中文 / English）");
     out!("    {BRAND} 0{BRAND:#}  退出控制台");
 }
 
@@ -474,6 +476,7 @@ pub fn step(index: u8, total: u8, title: &str) {
 /// Returns `Ok(None)` when stdin reaches EOF.
 pub fn ask_optional(text: &str) -> anyhow::Result<Option<String>> {
     use std::io::Write as _;
+    let text = crate::i18n::tr(text);
     {
         let mut stream = anstream::stdout();
         write!(stream, "{BRAND}?{BRAND:#} {TITLE}{text}{TITLE:#} ")?;
@@ -1141,10 +1144,14 @@ pub fn rules(packs: &[RulePack]) {
             p.meta.name
         );
         out!(
-            "    {DIM}产品 {}{DIM:#}  {DIM}·{DIM:#}  {DIM}服务 {}{DIM:#}  {DIM}·{DIM:#}  {DIM}驱动 {}{DIM:#}  {DIM}·{DIM:#}  {DIM}已配置阻断指纹 {}{DIM:#}",
+            "    {DIM}{} {}{DIM:#}  {DIM}·{DIM:#}  {DIM}{} {}{DIM:#}  {DIM}·{DIM:#}  {DIM}{} {}{DIM:#}  {DIM}·{DIM:#}  {DIM}{} {}{DIM:#}",
+            crate::i18n::label("产品"),
             p.products.len(),
+            crate::i18n::label("服务"),
             p.persistence.services.len(),
+            crate::i18n::label("驱动"),
             p.persistence.drivers.len(),
+            crate::i18n::label("已配置阻断指纹"),
             p.publishers.blocked_thumbprints.len()
         );
         if !p.publishers.patterns.is_empty() {
