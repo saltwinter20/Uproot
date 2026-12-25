@@ -9,7 +9,9 @@ use uproot_core::model::{
     RemoveReport, ScanReport, VerifyReport,
 };
 use uproot_core::planner::{build_plan, PlanOptions};
-use uproot_core::platform::default_adapter;
+use uproot_core::platform::{
+    default_adapter, InstalledAppRecord, ProcessRecord, ShortcutRecord,
+};
 use uproot_core::report::{read_json, write_json};
 use uproot_core::rules::load_rule_packs;
 use uproot_core::safemode::{cancel_safemode as core_cancel_safemode, prepare_safemode_stage};
@@ -66,6 +68,20 @@ struct ImmunizationPreview {
 }
 
 #[derive(Serialize)]
+struct ImmunizationStateInfo {
+    state: ImmunizationState,
+    state_path: String,
+}
+
+#[derive(Serialize)]
+struct TargetCandidateList {
+    shortcuts: Vec<ShortcutRecord>,
+    installed_apps: Vec<InstalledAppRecord>,
+    processes: Vec<ProcessRecord>,
+    warnings: Vec<String>,
+}
+
+#[derive(Serialize)]
 struct LastSession {
     target: Option<TargetAnalysis>,
     scan: Option<ScanReport>,
@@ -104,6 +120,31 @@ fn clear_session_files(names: &[&str]) {
     for name in names {
         let _ = std::fs::remove_file(session_path(name));
     }
+}
+
+#[tauri::command]
+fn clear_session_cmd() -> Result<(), String> {
+    clear_session_files(&[
+        "target.json",
+        "scan.json",
+        "plan.json",
+        "remove.json",
+        "verify.json",
+    ]);
+    Ok(())
+}
+
+#[tauri::command]
+fn load_immunization_state() -> Result<Option<ImmunizationStateInfo>, String> {
+    let state_path = data_dir().join("immunize").join("immunization-state.json");
+    if !state_path.exists() {
+        return Ok(None);
+    }
+    let state = read_json::<ImmunizationState>(&state_path).ok();
+    Ok(state.map(|s| ImmunizationStateInfo {
+        state: s,
+        state_path: state_path.display().to_string(),
+    }))
 }
 
 fn save_rule_scan_session(report: &ScanReport) -> Result<(), String> {
@@ -198,26 +239,75 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-/// Runs `uproot-cli.exe` via Windows UAC (`Start-Process -Verb RunAs -Wait -PassThru`)
-/// using UTF-16LE Base64 `-EncodedCommand` and environment variables to prevent
-/// quoting or command-injection issues with Unicode/Chinese paths.
+#[cfg(windows)]
+fn escape_ps_single_quoted(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+/// Runs `uproot-cli.exe` via Windows UAC (`Start-Process -Verb RunAs -Wait -PassThru`).
+/// Passes a JSON job descriptor (with `--color never`) to an elevated PowerShell
+/// runner encoded as UTF-16LE Base64, captures stdout/stderr to a UTF-8 log file,
+/// and surfaces the exact CLI error back to the desktop UI on failure.
 #[cfg(windows)]
 fn run_cli_elevated(cli_exe: &Path, args: &[String]) -> Result<(), String> {
-    let args_json = serde_json::to_string(args).map_err(|e| e.to_string())?;
-    let script = r#"
+    let jobs_dir = data_dir().join("jobs");
+    std::fs::create_dir_all(&jobs_dir).map_err(|e| format!("无法创建提权任务目录: {e}"))?;
+    let job_id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let job_path = jobs_dir.join(format!("uac-job-{job_id}.json"));
+    let log_path = jobs_dir.join(format!("uac-log-{job_id}.txt"));
+
+    let mut full_args = Vec::with_capacity(args.len() + 2);
+    full_args.push("--color".to_string());
+    full_args.push("never".to_string());
+    full_args.extend(args.iter().cloned());
+
+    let job_payload = serde_json::json!({
+        "exe": cli_exe.display().to_string(),
+        "args": full_args,
+        "log": log_path.display().to_string(),
+    });
+    write_json(&job_path, &job_payload).map_err(|e| format!("无法写入提权任务文件: {e}"))?;
+
+    let job_path_ps = escape_ps_single_quoted(&job_path.display().to_string());
+    let inner_script = format!(
+        r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ErrorActionPreference = 'Continue'
+$cfg = Get-Content -LiteralPath '{job_path_ps}' -Raw -Encoding UTF8 | ConvertFrom-Json
+try {{
+    & $cfg.exe @($cfg.args) *>&1 | Out-File -LiteralPath $cfg.log -Encoding utf8
+    $code = if ($null -eq $LASTEXITCODE) {{ 1 }} else {{ [int]$LASTEXITCODE }}
+    exit $code
+}} catch {{
+    ($_ | Out-String) | Out-File -LiteralPath $cfg.log -Encoding utf8 -Append
+    exit 1
+}}
+"#
+    );
+    let mut inner_utf16 = Vec::with_capacity(inner_script.len() * 2);
+    for u in inner_script.encode_utf16() {
+        inner_utf16.extend_from_slice(&u.to_le_bytes());
+    }
+    let inner_b64 = base64_encode(&inner_utf16);
+
+    let outer_script = r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
-$exe = $env:UPROOT_CLI_EXE
-$argList = @(ConvertFrom-Json $env:UPROOT_CLI_ARGS)
-$p = Start-Process -FilePath $exe -ArgumentList $argList -Verb RunAs -Wait -PassThru
+$b64 = $env:UPROOT_INNER_B64
+$argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $b64)
+$p = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs -Wait -PassThru
 if ($null -eq $p) { throw 'UAC 提权进程启动失败或被取消' }
-if ($p.ExitCode -ne 0) { throw "uproot-cli 提权任务返回非零退出码: $($p.ExitCode)" }
+if ($p.ExitCode -ne 0) { throw "EXIT:$($p.ExitCode)" }
 "#;
-    let mut utf16 = Vec::with_capacity(script.len() * 2);
-    for u in script.encode_utf16() {
-        utf16.extend_from_slice(&u.to_le_bytes());
+    let mut outer_utf16 = Vec::with_capacity(outer_script.len() * 2);
+    for u in outer_script.encode_utf16() {
+        outer_utf16.extend_from_slice(&u.to_le_bytes());
     }
-    let encoded = base64_encode(&utf16);
+    let outer_b64 = base64_encode(&outer_utf16);
+
     let output = std::process::Command::new("powershell.exe")
         .args([
             "-NoProfile",
@@ -225,15 +315,35 @@ if ($p.ExitCode -ne 0) { throw "uproot-cli 提权任务返回非零退出码: $(
             "-ExecutionPolicy",
             "Bypass",
             "-EncodedCommand",
-            &encoded,
+            &outer_b64,
         ])
-        .env("UPROOT_CLI_EXE", cli_exe)
-        .env("UPROOT_CLI_ARGS", args_json)
+        .env("UPROOT_INNER_B64", inner_b64)
         .output()
-        .map_err(|e| format!("无法启动 PowerShell UAC 提权桥接: {}", e))?;
+        .map_err(|e| format!("无法启动 PowerShell UAC 提权桥接: {}", e));
 
+    let captured_log = std::fs::read_to_string(&log_path)
+        .unwrap_or_default()
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .to_string();
+    let _ = std::fs::remove_file(&job_path);
+    let _ = std::fs::remove_file(&log_path);
+
+    let output = output?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if !captured_log.is_empty() {
+            let tail: String = captured_log
+                .lines()
+                .rev()
+                .take(12)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(format!("提权任务执行失败：\n{tail}"));
+        }
         return Err(if stderr.is_empty() {
             format!("UAC 提权执行失败 ({})", output.status)
         } else {
@@ -513,7 +623,7 @@ fn apply_immunization_cmd(
     applocker: bool,
     wdac: bool,
     thumbprints: Vec<String>,
-) -> Result<ImmunizationState, String> {
+) -> Result<ImmunizationStateInfo, String> {
     let adapter = default_adapter();
     let out_dir = data_dir().join("immunize");
     let state_path = out_dir.join("immunization-state.json");
@@ -549,7 +659,11 @@ fn apply_immunization_cmd(
             args.push(validated_tps.join(","));
         }
         run_cli_elevated(&cli_exe, &args)?;
-        return read_json::<ImmunizationState>(&state_path).map_err(|e| e.to_string());
+        let state = read_json::<ImmunizationState>(&state_path).map_err(|e| e.to_string())?;
+        return Ok(ImmunizationStateInfo {
+            state,
+            state_path: state_path.display().to_string(),
+        });
     }
 
     let packs = load_rule_packs(&[]).map_err(|e| e.to_string())?;
@@ -562,8 +676,7 @@ fn apply_immunization_cmd(
     } else {
         ImmunizationMode::Audit
     };
-    let _ = state_path;
-    apply_immunization(
+    let state = apply_immunization(
         adapter.as_ref(),
         pack,
         &ApplyImmunizeOptions {
@@ -575,7 +688,11 @@ fn apply_immunization_cmd(
             dry_run: false,
         },
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    Ok(ImmunizationStateInfo {
+        state,
+        state_path: state_path.display().to_string(),
+    })
 }
 
 #[tauri::command]
@@ -620,6 +737,145 @@ fn analyze_target_cmd(path: String) -> Result<TargetAnalysis, String> {
 }
 
 #[tauri::command]
+fn analyze_target_seed_cmd(seed: TargetSeed) -> Result<TargetAnalysis, String> {
+    let adapter = default_adapter();
+    let analysis = analyze_target(adapter.as_ref(), seed).map_err(|e| e.to_string())?;
+    save_target_session(&analysis)?;
+    Ok(analysis)
+}
+
+#[tauri::command]
+fn list_target_candidates() -> Result<TargetCandidateList, String> {
+    let adapter = default_adapter();
+    let (snapshot, warnings) = adapter.collect_snapshot().map_err(|e| e.to_string())?;
+    let shortcuts: Vec<ShortcutRecord> = snapshot
+        .shortcuts
+        .into_iter()
+        .filter(|s| {
+            let p = s.path.to_lowercase();
+            p.ends_with(".lnk") || p.ends_with(".url")
+        })
+        .collect();
+    let mut installed_apps = snapshot.installed_apps;
+    installed_apps.sort_by(|a, b| {
+        a.display_name
+            .to_lowercase()
+            .cmp(&b.display_name.to_lowercase())
+    });
+    let mut processes = snapshot.processes;
+    processes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(TargetCandidateList {
+        shortcuts,
+        installed_apps,
+        processes,
+        warnings,
+    })
+}
+
+#[tauri::command]
+fn pick_path(
+    kind: String,
+    title: Option<String>,
+    filter: Option<String>,
+) -> Result<Option<String>, String> {
+    let dialog_title = title.unwrap_or_else(|| {
+        if kind == "folder" {
+            "选择文件夹".to_string()
+        } else {
+            "选择文件".to_string()
+        }
+    });
+
+    #[cfg(windows)]
+    {
+        let script = if kind == "folder" {
+            r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+$dlg.Description = $env:UPROOT_DLG_TITLE
+$dlg.ShowNewFolderButton = $false
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    Write-Output $dlg.SelectedPath
+}
+"#
+        } else {
+            r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.OpenFileDialog
+$dlg.Title = $env:UPROOT_DLG_TITLE
+if ($env:UPROOT_DLG_FILTER) {
+    $dlg.Filter = $env:UPROOT_DLG_FILTER
+}
+$dlg.Multiselect = $false
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    Write-Output $dlg.FileName
+}
+"#
+        };
+        let mut utf16 = Vec::with_capacity(script.len() * 2);
+        for u in script.encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        let encoded = base64_encode(&utf16);
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-STA",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            &encoded,
+        ])
+        .env("UPROOT_DLG_TITLE", &dialog_title);
+        if let Some(ref f) = filter {
+            cmd.env("UPROOT_DLG_FILTER", f);
+        }
+        let output = cmd.output().map_err(|e| format!("无法打开文件选择框: {e}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return Ok(if selected.is_empty() {
+            None
+        } else {
+            Some(selected)
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let escaped_title = dialog_title.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = if kind == "folder" {
+            format!("POSIX path of (choose folder with prompt \"{escaped_title}\")")
+        } else {
+            format!("POSIX path of (choose file with prompt \"{escaped_title}\")")
+        };
+        let _ = filter;
+        let output = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .map_err(|e| format!("无法打开文件选择框: {e}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return Ok(if selected.is_empty() {
+            None
+        } else {
+            Some(selected)
+        });
+    }
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let _ = (kind, dialog_title, filter);
+        Err("当前平台暂不支持原生文件选择框，请直接粘贴或拖入路径".to_string())
+    }
+}
+
+#[tauri::command]
 fn run_target_verify(previous: RemoveReport, profile: TargetProfile) -> Result<VerifyReport, String> {
     let adapter = default_adapter();
     let fresh = scan_target(adapter.as_ref(), &profile).map_err(|e| e.to_string())?;
@@ -634,6 +890,7 @@ fn preview_target_immunization(
     mode: String,
     applocker: bool,
     wdac: bool,
+    block_cert: bool,
 ) -> Result<ImmunizationPreview, String> {
     let imm_mode = if mode == "enforce" {
         ImmunizationMode::Enforce
@@ -650,11 +907,16 @@ fn preview_target_immunization(
     } else {
         None
     };
+    let thumbprints = if block_cert {
+        profile.signer_thumbprint.clone().into_iter().collect()
+    } else {
+        Vec::new()
+    };
     Ok(ImmunizationPreview {
         mode,
         applocker_xml,
         wdac_xml,
-        thumbprints: profile.signer_thumbprint.clone().into_iter().collect(),
+        thumbprints,
         applied: false,
         state_path: None,
         used_uac_worker: false,
@@ -668,27 +930,75 @@ fn apply_target_immunization_cmd(
     applocker: bool,
     wdac: bool,
     block_thumbprints: Vec<String>,
-) -> Result<ImmunizationState, String> {
+) -> Result<ImmunizationStateInfo, String> {
     let adapter = default_adapter();
-    let out_dir = data_dir().join("immunize");
+    let base = data_dir();
+    let out_dir = base.join("immunize");
+    let state_path = out_dir.join("immunization-state.json");
+
+    let mut validated_tps = Vec::new();
+    for raw in block_thumbprints {
+        validated_tps.push(normalize_and_validate_thumbprint(&raw).map_err(|e| e.to_string())?);
+    }
+
+    #[cfg(windows)]
+    if !adapter.is_admin() {
+        let cli_exe = locate_cli_sidecar()
+            .ok_or_else(|| "未找到 uproot-cli.exe，无法发起 UAC 提权应用目标策略防护".to_string())?;
+        let jobs_dir = base.join("jobs");
+        let profile_path = jobs_dir.join("target-profile.json");
+        write_json(&profile_path, &profile).map_err(|e| e.to_string())?;
+        let mut args = vec![
+            "immunize".to_string(),
+            "apply-target".to_string(),
+            "--profile".to_string(),
+            profile_path.display().to_string(),
+            "--mode".to_string(),
+            mode,
+            "--out-dir".to_string(),
+            out_dir.display().to_string(),
+            "--confirm".to_string(),
+        ];
+        if applocker {
+            args.push("--applocker".to_string());
+        }
+        if wdac {
+            args.push("--wdac".to_string());
+        }
+        if !validated_tps.is_empty() {
+            args.push("--cert-thumbprints".to_string());
+            args.push(validated_tps.join(","));
+        }
+        run_cli_elevated(&cli_exe, &args)?;
+        let state = read_json::<ImmunizationState>(&state_path).map_err(|e| e.to_string())?;
+        return Ok(ImmunizationStateInfo {
+            state,
+            state_path: state_path.display().to_string(),
+        });
+    }
+
     let imm_mode = if mode == "enforce" {
         ImmunizationMode::Enforce
     } else {
         ImmunizationMode::Audit
     };
-    apply_target_immunization(
+    let state = apply_target_immunization(
         adapter.as_ref(),
         &profile,
         &ApplyImmunizeOptions {
             mode: imm_mode,
-            block_certs: block_thumbprints,
+            block_certs: validated_tps,
             enable_applocker: applocker,
             enable_wdac: wdac,
             output_dir: out_dir,
             dry_run: false,
         },
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    Ok(ImmunizationStateInfo {
+        state,
+        state_path: state_path.display().to_string(),
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -710,7 +1020,12 @@ pub fn run() {
             rollback_immunization_cmd,
             collect_forensic_events,
             load_last_session,
+            clear_session_cmd,
+            load_immunization_state,
             analyze_target_cmd,
+            analyze_target_seed_cmd,
+            list_target_candidates,
+            pick_path,
             run_target_verify,
             preview_target_immunization,
             apply_target_immunization_cmd,
