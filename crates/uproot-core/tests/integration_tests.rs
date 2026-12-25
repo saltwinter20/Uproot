@@ -1,3 +1,5 @@
+use std::path::Path;
+use tempfile::TempDir;
 use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
 use uproot_core::immunize::{
     apply_immunization, apply_target_immunization, generate_applocker_xml,
@@ -19,8 +21,6 @@ use uproot_core::target::{
 };
 use uproot_core::verifier::verify_after_removal;
 use uproot_core::watch::inspect_recent_forensics;
-use std::path::Path;
-use tempfile::TempDir;
 
 #[test]
 fn test_scan_detects_all_360_layers_and_excludes_false_positives() {
@@ -50,9 +50,21 @@ fn test_scan_detects_all_360_layers_and_excludes_false_positives() {
     // Must NOT flag Autodesk Fusion 360, Insta360 Studio, or Xbox 360 xusb22.sys!
     for f in &report.findings {
         let low = format!("{} {}", f.display_name, f.target).to_lowercase();
-        assert!(!low.contains("fusion 360"), "False positive on Fusion 360: {}", f.target);
-        assert!(!low.contains("insta360"), "False positive on Insta360: {}", f.target);
-        assert!(!low.contains("xusb22"), "False positive on Xbox 360 driver: {}", f.target);
+        assert!(
+            !low.contains("fusion 360"),
+            "False positive on Fusion 360: {}",
+            f.target
+        );
+        assert!(
+            !low.contains("insta360"),
+            "False positive on Insta360: {}",
+            f.target
+        );
+        assert!(
+            !low.contains("xusb22"),
+            "False positive on Xbox 360 driver: {}",
+            f.target
+        );
     }
 
     // Browser user data MUST be protected & non-removable
@@ -62,7 +74,10 @@ fn test_scan_detects_all_360_layers_and_excludes_false_positives() {
         .find(|f| f.kind == ArtifactKind::UserProfileData)
         .expect("UserProfileData guard finding missing");
     assert!(!ud.removable);
-    assert_eq!(ud.protection_reason, Some(ProtectionReason::BrowserUserData));
+    assert_eq!(
+        ud.protection_reason,
+        Some(ProtectionReason::BrowserUserData)
+    );
 }
 
 #[test]
@@ -90,7 +105,12 @@ fn test_planner_rejects_protected_and_tampered_reports() {
     assert!(err.to_string().contains("受保护"));
 
     // Tampering with report must fail hash verification
-    report.findings[0].display_name.push_str(" TAMPERED");
+    report
+        .findings
+        .first_mut()
+        .unwrap()
+        .display_name
+        .push_str(" TAMPERED");
     let tamper_err = build_plan(
         &report,
         &PlanOptions {
@@ -158,29 +178,33 @@ fn test_plan_integrity_covers_uninstall_cmd_and_options() {
         },
     )
     .unwrap();
-    plan.items[0].removable = false;
+    plan.items.first_mut().unwrap().removable = false;
     assert!(verify_plan_integrity(&plan).is_err());
 }
 
 #[test]
 fn test_planner_blocks_parent_dir_containing_protected_browser_data() {
     let adapter = MockSystemAdapter::empty();
-    adapter.snapshot.borrow_mut().directories.push(
-        uproot_core::platform::DirectoryRecord {
+    adapter
+        .snapshot
+        .borrow_mut()
+        .directories
+        .push(uproot_core::platform::DirectoryRecord {
             path: "C:\\Users\\Alice\\AppData\\Roaming\\360se6".to_string(),
             size_bytes: Some(500_000),
             has_uninstaller: false,
             sample_signer: Some("CN=Qihu 360 Software Co., Ltd.".to_string()),
-        },
-    );
-    adapter.snapshot.borrow_mut().directories.push(
-        uproot_core::platform::DirectoryRecord {
+        });
+    adapter
+        .snapshot
+        .borrow_mut()
+        .directories
+        .push(uproot_core::platform::DirectoryRecord {
             path: "C:\\Users\\Alice\\AppData\\Roaming\\360se6\\User Data\\Default".to_string(),
             size_bytes: Some(50_000),
             has_uninstaller: false,
             sample_signer: None,
-        },
-    );
+        });
     let pack = RulePack::default_qihoo_360().unwrap();
     let report = scan_system(&adapter, &[pack]).unwrap();
     let err = build_plan(
@@ -214,7 +238,10 @@ fn test_full_lifecycle_execute_safemode_verify_and_restore() {
 
     // Ensure phase ordering: ScheduledTask / WMI / RunKey run BEFORE Process / Driver / ProgramDirectory
     let phases: Vec<u8> = plan.items.iter().map(|i| i.kind.removal_phase()).collect();
-    assert!(phases.windows(2).all(|w| w[0] <= w[1]), "Plan not sorted by removal phase!");
+    assert!(
+        phases.windows(2).all(|w| w.first() <= w.get(1)),
+        "Plan not sorted by removal phase!"
+    );
 
     // 2. Dry-run changes nothing
     let dry_rep = execute_plan(
@@ -268,7 +295,10 @@ fn test_full_lifecycle_execute_safemode_verify_and_restore() {
     .unwrap();
     assert!(sm_rep.deferred_items.is_empty());
     assert!(
-        sm_rep.outcomes.iter().all(|o| o.status == ActionStatus::Succeeded),
+        sm_rep
+            .outcomes
+            .iter()
+            .all(|o| o.status == ActionStatus::Succeeded),
         "All deferred items should succeed in Safe Mode"
     );
     // Boot entry MUST have been reverted to normal!
@@ -278,11 +308,13 @@ fn test_full_lifecycle_execute_safemode_verify_and_restore() {
     *adapter.is_safemode_flag.borrow_mut() = false;
     let fresh_scan = scan_system(&adapter, &[pack]).unwrap();
     let verify = verify_after_removal(&rem_rep, &fresh_scan);
-    assert!(verify.summary_clean, "System should be clean after Safe Mode run");
-    assert!(verify
-        .entries
-        .iter()
-        .any(|e| e.status == VerifyStatus::ProtectedKept && e.kind == ArtifactKind::UserProfileData));
+    assert!(
+        verify.summary_clean,
+        "System should be clean after Safe Mode run"
+    );
+    assert!(verify.entries.iter().any(
+        |e| e.status == VerifyStatus::ProtectedKept && e.kind == ArtifactKind::UserProfileData
+    ));
 
     // 7. Restore from backup manifest works
     let manifest_path = rem_rep.backup_manifest_path.unwrap();
@@ -315,8 +347,11 @@ fn test_verify_detects_newly_appeared_resurrection() {
     .unwrap();
 
     // Simulate a third-party bundler recreating a 360 shortcut after reboot
-    adapter.snapshot.borrow_mut().shortcuts.push(
-        uproot_core::platform::ShortcutRecord {
+    adapter
+        .snapshot
+        .borrow_mut()
+        .shortcuts
+        .push(uproot_core::platform::ShortcutRecord {
             path: "C:\\Users\\Alice\\Desktop\\360浏览器极速体验.lnk".to_string(),
             target_path: Some("https://se.360.cn/?promo=bundler".to_string()),
             arguments: None,
@@ -324,8 +359,7 @@ fn test_verify_detects_newly_appeared_resurrection() {
             signer: None,
             created_at: Some("2026-12-23T08:00:00Z".to_string()),
             is_public_desktop: false,
-        },
-    );
+        });
 
     let fresh = scan_system(&adapter, &[pack]).unwrap();
     let verify = verify_after_removal(&rem, &fresh);
@@ -344,7 +378,8 @@ fn test_immunization_xml_cert_validation_and_rollback() {
 
     // Reject invalid thumbprint
     assert!(normalize_and_validate_thumbprint("not-a-cert").is_err());
-    let valid_tp = normalize_and_validate_thumbprint("ab cd:ef 0123456789abcdef0123456789abcdef01").unwrap();
+    let valid_tp =
+        normalize_and_validate_thumbprint("ab cd:ef 0123456789abcdef0123456789abcdef01").unwrap();
     assert_eq!(valid_tp.len(), 40);
 
     // Default qihoo-360.toml ships with EMPTY blocked_thumbprints (no fabricated certs)
@@ -380,7 +415,8 @@ fn test_immunization_xml_cert_validation_and_rollback() {
     assert!(*adapter.applocker_active.borrow());
     assert!(*adapter.wdac_active.borrow());
 
-    let rolled = rollback_immunization(&adapter, &tmp.path().join("immunization-state.json")).unwrap();
+    let rolled =
+        rollback_immunization(&adapter, &tmp.path().join("immunization-state.json")).unwrap();
     assert!(!rolled.active);
     assert!(adapter.blocked_certs.borrow().is_empty());
     assert!(!*adapter.applocker_active.borrow());
@@ -393,8 +429,11 @@ fn test_forensics_classifies_suspicious_bundler() {
     let pack = RulePack::default_qihoo_360().unwrap();
     let events = inspect_recent_forensics(&adapter, &[pack], 60).unwrap();
     assert_eq!(events.len(), 1);
-    assert!(events[0].suspicious_match);
-    assert_eq!(events[0].actor_name.as_deref(), Some("SomeDownloader.exe"));
+    assert!(events.first().unwrap().suspicious_match);
+    assert_eq!(
+        events.first().unwrap().actor_name.as_deref(),
+        Some("SomeDownloader.exe")
+    );
 }
 
 #[test]
@@ -431,8 +470,11 @@ cache_installer_regexes = ["^acme.*setup\\.exe$"]
 "#;
     let pack = RulePack::from_toml_str(custom_toml).unwrap();
     let adapter = MockSystemAdapter::empty();
-    adapter.snapshot.borrow_mut().shortcuts.push(
-        uproot_core::platform::ShortcutRecord {
+    adapter
+        .snapshot
+        .borrow_mut()
+        .shortcuts
+        .push(uproot_core::platform::ShortcutRecord {
             path: "C:\\Users\\Alice\\Desktop\\Acme.url".to_string(),
             target_path: Some("https://acme-promo.example/?id=1".to_string()),
             arguments: None,
@@ -440,11 +482,13 @@ cache_installer_regexes = ["^acme.*setup\\.exe$"]
             signer: None,
             created_at: None,
             is_public_desktop: false,
-        },
-    );
+        });
     let report = scan_system(&adapter, &[pack]).unwrap();
     assert_eq!(report.findings.len(), 1);
-    assert_eq!(report.findings[0].rule_pack_id, "custom-vendor");
+    assert_eq!(
+        report.findings.first().unwrap().rule_pack_id,
+        "custom-vendor"
+    );
 }
 
 #[test]
@@ -465,12 +509,7 @@ fn test_generic_target_analysis_for_unknown_rogue_software() {
         .ends_with("roguebox"));
     assert!(!analysis.quick_shortcut_only);
 
-    let kinds: Vec<ArtifactKind> = analysis
-        .report
-        .findings
-        .iter()
-        .map(|f| f.kind)
-        .collect();
+    let kinds: Vec<ArtifactKind> = analysis.report.findings.iter().map(|f| f.kind).collect();
     for expected in [
         ArtifactKind::InstalledApp,
         ArtifactKind::Process,
@@ -485,7 +524,10 @@ fn test_generic_target_analysis_for_unknown_rogue_software() {
         ArtifactKind::CacheInstaller,
         ArtifactKind::RegistryLeftover,
     ] {
-        assert!(kinds.contains(&expected), "missing generic finding: {expected:?}");
+        assert!(
+            kinds.contains(&expected),
+            "missing generic finding: {expected:?}"
+        );
     }
     // Same-publisher peer must be listed as a hint, never included as a target finding.
     assert!(
@@ -493,7 +535,8 @@ fn test_generic_target_analysis_for_unknown_rogue_software() {
             .report
             .findings
             .iter()
-            .all(|f| !f.target.contains("RogueBox Notes") && !f.display_name.contains("RogueBox Notes")),
+            .all(|f| !f.target.contains("RogueBox Notes")
+                && !f.display_name.contains("RogueBox Notes")),
         "same-publisher separate product must not be auto-selected"
     );
     assert!(analysis
@@ -548,7 +591,10 @@ fn test_generic_target_analysis_for_unknown_rogue_software() {
         },
     )
     .unwrap();
-    assert!(rep.outcomes.iter().all(|o| o.status == ActionStatus::Succeeded));
+    assert!(rep
+        .outcomes
+        .iter()
+        .all(|o| o.status == ActionStatus::Succeeded));
     let fresh = scan_target(&adapter, &analysis.profile).unwrap();
     let verify = verify_after_removal(&rep, &fresh);
     assert!(
@@ -559,9 +605,9 @@ fn test_generic_target_analysis_for_unknown_rogue_software() {
 
     // Target events classification
     let mut events = adapter.collect_forensic_events(60).unwrap();
-    assert!(!events[0].suspicious_match);
+    assert!(!events.first().unwrap().suspicious_match);
     classify_target_events(&mut events, &analysis.profile);
-    assert!(events[0].suspicious_match);
+    assert!(events.first().unwrap().suspicious_match);
 }
 
 #[test]
@@ -624,7 +670,8 @@ fn test_target_immunization_xml_and_rollback() {
     assert!(*adapter.applocker_active.borrow());
     assert!(*adapter.wdac_active.borrow());
 
-    let rolled = rollback_immunization(&adapter, &tmp.path().join("immunization-state.json")).unwrap();
+    let rolled =
+        rollback_immunization(&adapter, &tmp.path().join("immunization-state.json")).unwrap();
     assert!(!rolled.active);
     assert!(adapter.blocked_certs.borrow().is_empty());
     assert!(!*adapter.applocker_active.borrow());
