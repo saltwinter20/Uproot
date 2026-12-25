@@ -15,10 +15,10 @@
 
 ### What's new in {{TAG}}
 
-- **Componentized desktop architecture** — split the monolithic `App.vue` into focused `layout/`, `modals/`, `views/`, `workbench/` SFCs, pure helpers (`src/lib/workbench.ts`), and `composables/`.
-- **Quality gates & user-accident tests** — added ESLint (`max-lines: 400`, Vue/TS recommended rules), Vitest real-world user-accident regression tests, and `lefthook` pre-commit checks (`typecheck` + `lint` + frontend/Rust tests).
-- **Release notes with product logo** — added the Uproot icon header to release notes.
-- Includes all `v0.4.0` improvements: redesigned Cleanup Workbench, dry-run review modal, refined top completion card, smooth motion, UAC-elevated target policy protection, native file picker, local target picker, search/filters, and one-click retry for failed items.
+- **Strict Rust quality & safety hardening** — enabled workspace `unsafe_code = "forbid"` plus `clippy` anti-bypass lints (`allow_attributes`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`), `rustfmt`, abort-on-backup-failure protection, UTF-8 safe short IDs, stricter TOML rule validation, strongly typed Tauri command enums (`ImmunizationMode`, `PickKind`), and 13 new Rust accident/unit tests.
+- **Strict frontend typing, validation & anti-bypass gates** — enabled `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, strict type-aware ESLint (`consistent-type-assertions: "never"`, `no-floating-promises`, `no-explicit-any`, `no-non-null-assertion`, `ban-ts-comment`, `vue/no-v-html`), a cross-platform `lint:guards` check rejecting inline bypass comments, and `pnpm check` in CI.
+- **Real bug fixes & composable accident tests** — enforced certificate thumbprint validation before immunization preview/apply, aligned `prepare_safemode` return types (`used_uac_worker`), eliminated silent session-clear/init errors, validated demo `localStorage` JSON at runtime, replaced DOM/File `as` assertions with type-narrowing helpers, and added 6 composable/API regression tests (14 frontend tests total).
+- Includes all `v0.4.1` / `v0.4.0` improvements: componentized desktop workbench, dry-run review modal, completion card, motion, UAC-elevated target policy protection, native file picker, local target picker, and one-click retry for failed items.
 
 ### Highlights
 
@@ -42,10 +42,10 @@
 
 ### {{TAG}} 更新要点
 
-- **桌面端组件化重构**：将原先集中在 `App.vue` 的代码拆分为 `layout/`、`modals/`、`views/`、`workbench/` 组件、纯函数模块（`src/lib/workbench.ts`）与 `composables/`，功能与视觉效果保持不变。
-- **工程门禁与事故回归测试**：接入 ESLint（单组件/业务文件 400 行上限与 Vue/TS 规范）、Vitest 用户真实使用事故测试，以及 `lefthook` 本地提交门禁（类型检查 + lint + 前端/Rust 测试全部通过才允许提交）。
-- **发布说明增加产品 Logo**：在 Release 说明顶部展示 Uproot 图标。
-- 包含 `v0.4.0` 全部改动：清理工作台重构、独立 Dry-Run 预览弹窗、顶部完成卡片、轻量动效、目标策略防护 UAC 提权、原生文件选择器、本机目标选择弹窗、搜索筛选与失败项一键重试。
+- **Rust 严格安全与 Lint 加固**：启用 `unsafe_code = "forbid"` 与 `clippy` 防绕过规则（禁用 `allow`、`unwrap`、`expect`、`panic`、`todo`、`unimplemented`）、`rustfmt`、备份失败中止删除、`short_id` 防 UTF-8/短 ID 越界、规则包 `directory_prefixes` 安全校验、Tauri 强类型枚举参数（`ImmunizationMode` / `PickKind`），并新增 13 项 Rust 事故与单元测试。
+- **前端严格类型、ESLint 与防绕过门禁**：开启 `noUncheckedIndexedAccess`、`noImplicitOverride`、`noPropertyAccessFromIndexSignature` 与严格类型感知 ESLint（禁用 `any`、非空断言、`@ts-*`、`as` 断言与悬空 Promise），新增跨平台 `lint:guards` 拦截内联 `eslint-disable`/`@ts-*` 注释，并在 Windows Release CI 接入 `pnpm check`。
+- **真实问题修复与流程级事故测试**：在策略防护预览/应用前强制校验指纹格式、补齐 `prepare_safemode` 的 `used_uac_worker` 返回类型、消除清空会话与初始化异常被静默吞掉的问题、对演示 `localStorage` 会话做运行时结构校验、用类型守卫替代 DOM/File `as` 断言，并新增 6 项 composables / API 事故测试（前端共 14 项）。
+- 包含 `v0.4.1` / `v0.4.0` 全部能力：组件化工作台、Dry-Run 预览弹窗、完成态卡片、动效、目标策略防护 UAC 提权、原生文件选择器、本机目标选择弹窗与失败项一键重试。
 
 ### 核心能力
 
