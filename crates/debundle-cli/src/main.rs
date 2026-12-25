@@ -1,14 +1,15 @@
+mod render;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use debundle_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
-use debundle_core::immunize::{apply_immunization, extract_cert, rollback_immunization, ApplyImmunizeOptions};
+use debundle_core::immunize::{
+    apply_immunization, extract_cert, rollback_immunization, ApplyImmunizeOptions,
+};
 use debundle_core::model::{CleanupPlan, Confidence, ImmunizationMode, RemoveReport, ScanReport};
 use debundle_core::planner::{build_plan, PlanOptions, DEFAULT_MAX_BATCH};
 use debundle_core::platform::default_adapter;
-use debundle_core::report::{
-    print_forensic_events, print_plan, print_remove_report, print_scan_report, print_verify_report,
-    read_json, write_json,
-};
+use debundle_core::report::{read_json, write_json};
 use debundle_core::rules::load_rule_packs;
 use debundle_core::safemode::{cancel_safemode, prepare_safemode_stage, run_safemode_stage};
 use debundle_core::scanner::scan_system;
@@ -18,17 +19,45 @@ use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
-    name = "debundle",
+    name = "debundle-cli",
     version,
-    about = "可扩展的 Windows 全家桶/顽固软件根除工具（优先支持 360 全系列：只读扫描、安全清理备份、安全模式编排、可逆免疫、复活溯源）"
+    about = "可扩展的 Windows 全家桶/顽固软件根除工具（只读扫描、安全清理备份、安全模式编排、可逆免疫、复活溯源）",
+    long_about = "debundle 是可扩展的 Windows 全家桶 / 顽固软件根除工具，首发内置 360 全系列规则包。\n\n推荐首次使用按顺序执行：\n  1. scan   只读扫描系统，查看证据链与受保护项\n  2. plan   生成带哈希校验的清理计划\n  3. remove 先 Dry-Run 预览，再加 --confirm 正式清理\n  4. verify 重启后复检，确认是否清除彻底或出现复活",
+    after_help = "常用流程:\n  debundle-cli scan --out debundle-scan.json\n  debundle-cli plan --scan debundle-scan.json --all-removable\n  debundle-cli remove --plan debundle-plan.json            # Dry-Run 预览（不修改系统）\n  debundle-cli remove --plan debundle-plan.json --confirm  # 确认后正式清理\n  debundle-cli verify --previous debundle-remove.json\n\n全局选项:\n  --verbose (-v)       显示完整证据链\n  --color <auto|always|never>  控制 ANSI 颜色（默认自动检测，遵循 NO_COLOR）\n  --rules <PATH>       加载自定义 TOML 规则包或目录"
 )]
 struct Cli {
     /// 额外的自定义 TOML 规则文件或目录路径
     #[arg(long, global = true)]
     rules: Vec<PathBuf>,
 
+    /// 控制 ANSI 颜色输出
+    #[arg(long, value_enum, default_value = "auto", global = true)]
+    color: ColorArg,
+
+    /// 显示完整证据链等详细信息
+    #[arg(long, short, global = true)]
+    verbose: bool,
+
     #[command(subcommand)]
     command: Commands,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum ColorArg {
+    Auto,
+    Always,
+    Never,
+}
+
+impl ColorArg {
+    fn apply(self) {
+        let choice = match self {
+            ColorArg::Auto => anstream::ColorChoice::Auto,
+            ColorArg::Always => anstream::ColorChoice::Always,
+            ColorArg::Never => anstream::ColorChoice::Never,
+        };
+        choice.write_global();
+    }
 }
 
 #[derive(Clone, ValueEnum)]
@@ -67,20 +96,20 @@ impl From<ModeArg> for ImmunizationMode {
 enum Commands {
     /// 查看已加载的规则包
     Rules,
-    /// 第 1 步：只读扫描系统并生成证据链报告
+    /// 第 1 步：只读扫描系统并生成证据链报告（不修改系统）
     Scan {
         /// 输出扫描报告 JSON 路径
         #[arg(long, default_value = "debundle-scan.json")]
         out: PathBuf,
     },
-    /// 第 2 步：根据扫描报告生成带哈希校验的安全清理计划
+    /// 第 2 步：根据扫描报告生成带哈希校验的清理计划
     Plan {
         #[arg(long, default_value = "debundle-scan.json")]
         scan: PathBuf,
         #[arg(long, default_value = "debundle-plan.json")]
         out: PathBuf,
         /// 选择所有可删除项（跳过受保护项与低于阈值项）
-        #[arg(long)]
+        #[arg(long, conflicts_with = "ids")]
         all_removable: bool,
         /// 指定要删除的编号（逗号分隔）
         #[arg(long, value_delimiter = ',')]
@@ -97,7 +126,7 @@ enum Commands {
         #[arg(long, default_value_t = DEFAULT_MAX_BATCH)]
         max_batch: usize,
     },
-    /// 第 3 步：执行清理计划（默认 --dry-run，必须显式传入 --confirm 才实际删除）
+    /// 第 3 步：预览或执行清理计划（默认 Dry-Run，仅 --confirm 才真实删除）
     Remove {
         #[arg(long, default_value = "debundle-plan.json")]
         plan: PathBuf,
@@ -109,21 +138,21 @@ enum Commands {
         #[arg(long)]
         confirm: bool,
     },
-    /// 从备份清单恢复已备份项
+    /// 从备份清单恢复已备份项（需要 --confirm）
     Restore {
         #[arg(long)]
         manifest: PathBuf,
         #[arg(long)]
         confirm: bool,
     },
-    /// 第 4 步：重启后对比上次清理报告，验证是否彻底清除或出现复活
+    /// 第 4 步：重启后对比上次清理报告，验证是否清除彻底或出现复活
     Verify {
         #[arg(long, default_value = "debundle-remove.json")]
         previous: PathBuf,
         #[arg(long, default_value = "debundle-verify.json")]
         out: PathBuf,
     },
-    /// 安全模式编排（处理自保护驱动/被锁定文件）
+    /// 安全模式编排（处理自保护驱动 / 被锁定文件）
     Safemode {
         #[command(subcommand)]
         action: SafemodeCmd,
@@ -133,7 +162,7 @@ enum Commands {
         #[command(subcommand)]
         action: ImmunizeCmd,
     },
-    /// 复活溯源监控（排查是谁在往桌面写快捷方式/拉起安装器）
+    /// 复活溯源监控（排查是谁在往桌面写快捷方式 / 拉起安装器）
     Watch {
         #[command(subcommand)]
         action: WatchCmd,
@@ -161,17 +190,20 @@ enum SafemodeCmd {
         #[arg(long)]
         confirm: bool,
     },
-    /// 取消/清除 safeboot 启动标志，恢复正常启动
+    /// 取消 / 清除 safeboot 启动标志，恢复正常启动
     Cancel,
 }
 
 #[derive(Subcommand)]
 enum ImmunizeCmd {
-    /// 从真实已签名的 .exe/.dll/.sys 提取证书信息与指纹
+    /// 从真实已签名的 .exe / .dll / .sys 提取证书信息与指纹
     ExtractCert {
         file: String,
+        /// 以 JSON 形式输出证书信息（便于脚本处理）
+        #[arg(long)]
+        json: bool,
     },
-    /// 生成并可选应用可逆免疫策略（默认 audit 审计模式 + dry-run 预览）
+    /// 生成并可选应用可逆免疫策略（默认 audit 审计模式 + Dry-Run 预览）
     Apply {
         #[arg(long, default_value = "qihoo-360")]
         rule_pack: String,
@@ -189,6 +221,9 @@ enum ImmunizeCmd {
         /// 显式确认将策略写入系统
         #[arg(long)]
         confirm: bool,
+        /// 以 JSON 形式输出免疫状态（便于脚本处理）
+        #[arg(long)]
+        json: bool,
     },
     /// 一键回滚此前应用的免疫策略
     Rollback {
@@ -201,7 +236,7 @@ enum ImmunizeCmd {
 
 #[derive(Subcommand)]
 enum WatchCmd {
-    /// 回溯系统日志（计划任务/安全日志/Sysmon）中近期可疑事件
+    /// 回溯系统日志（计划任务 / 安全日志 / Sysmon）中近期可疑事件
     Events {
         #[arg(long, default_value_t = 1440)]
         since_minutes: u64,
@@ -219,32 +254,29 @@ enum WatchCmd {
     },
 }
 
-fn main() -> Result<()> {
+fn main() {
     let cli = Cli::parse();
+    cli.color.apply();
+    if let Err(err) = run(cli) {
+        render::error(&err);
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let verbose = cli.verbose;
     let packs = load_rule_packs(&cli.rules)?;
     let adapter = default_adapter();
 
     match cli.command {
         Commands::Rules => {
-            println!("已加载 {} 个规则包:", packs.len());
-            for p in &packs {
-                println!(
-                    "  - {} (v{}): {} | 产品规则 {} 条 | 服务 {} | 驱动 {} | 已配置阻断指纹 {} 个",
-                    p.meta.id,
-                    p.meta.version,
-                    p.meta.name,
-                    p.products.len(),
-                    p.persistence.services.len(),
-                    p.persistence.drivers.len(),
-                    p.publishers.blocked_thumbprints.len(),
-                );
-            }
+            render::rules(&packs);
         }
         Commands::Scan { out } => {
+            render::progress("正在执行只读扫描（可能需要几十秒，期间不会修改系统）...");
             let report = scan_system(adapter.as_ref(), &packs)?;
             write_json(&out, &report)?;
-            print_scan_report(&report);
-            println!("\n扫描报告已保存至: {}", out.display());
+            render::scan_report(&report, &out, verbose);
         }
         Commands::Plan {
             scan,
@@ -256,6 +288,7 @@ fn main() -> Result<()> {
             no_restore_point,
             max_batch,
         } => {
+            render::progress("正在校验扫描报告并生成清理计划...");
             let report: ScanReport = read_json(&scan)?;
             let plan = build_plan(
                 &report,
@@ -269,8 +302,7 @@ fn main() -> Result<()> {
                 },
             )?;
             write_json(&out, &plan)?;
-            print_plan(&plan);
-            println!("\n清理计划已保存至: {}", out.display());
+            render::plan(&plan, &out);
         }
         Commands::Remove {
             plan,
@@ -279,6 +311,11 @@ fn main() -> Result<()> {
             confirm,
         } => {
             let loaded_plan: CleanupPlan = read_json(&plan)?;
+            if confirm {
+                render::progress("正在执行清理（自动备份并尝试创建系统还原点）...");
+            } else {
+                render::progress("正在生成 Dry-Run 预览（不会修改系统）...");
+            }
             let report = execute_plan(
                 adapter.as_ref(),
                 &loaded_plan,
@@ -288,24 +325,32 @@ fn main() -> Result<()> {
                 },
             )?;
             write_json(&out, &report)?;
-            print_remove_report(&report);
-            println!("\n执行报告已保存至: {}", out.display());
+            render::remove_report(&report, Some(&out), Some(&plan), "清理执行结果");
         }
         Commands::Restore { manifest, confirm } => {
             if !confirm {
-                println!("[DRY-RUN] 未传入 --confirm，不会修改系统。确认恢复请加 --confirm。");
+                render::header("恢复备份", Some("DRY-RUN · 未修改系统"));
+                render::info("未传入 --confirm，不会修改系统。");
+                render::info("确认从备份清单恢复请执行:");
+                render::hint_command(&format!(
+                    "{} restore --manifest {} --confirm",
+                    render::bin_name(),
+                    render::path_arg(&manifest)
+                ));
                 return Ok(());
             }
+            render::progress("正在从备份清单恢复...");
             let n = restore_from_manifest(adapter.as_ref(), &manifest)?;
-            println!("已尝试从备份清单恢复 {} 项。", n);
+            render::header("恢复备份", None);
+            render::success(&format!("已尝试从备份清单恢复 {n} 项。"));
         }
         Commands::Verify { previous, out } => {
             let prev: RemoveReport = read_json(&previous)?;
+            render::progress("正在重新扫描系统并对比复检结果...");
             let fresh = scan_system(adapter.as_ref(), &packs)?;
             let verify = verify_after_removal(&prev, &fresh);
             write_json(&out, &verify)?;
-            print_verify_report(&verify);
-            println!("\n复检报告已保存至: {}", out.display());
+            render::verify_report(&verify, &out);
         }
         Commands::Safemode { action } => match action {
             SafemodeCmd::Prepare {
@@ -317,32 +362,48 @@ fn main() -> Result<()> {
                 let exe = std::env::current_exe()
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|_| "debundle-cli.exe".to_string());
+                render::progress("正在生成安全模式阶段任务...");
                 let stage =
                     prepare_safemode_stage(adapter.as_ref(), &prev, &stage_dir, &exe, arm_boot)?;
-                println!(
-                    "已生成安全模式阶段任务 ({} 项): {} | 启动项已修改: {}",
-                    stage.pending_items.len(),
-                    stage.staged_plan_path,
-                    stage.boot_entry_modified
-                );
+                let stage_json = stage_dir.join("safemode-stage.json");
+                render::safemode_stage(&stage, &stage_json);
             }
             SafemodeCmd::Run {
                 stage,
                 backup_dir,
                 confirm,
             } => {
-                let report = run_safemode_stage(adapter.as_ref(), &stage, &backup_dir, !confirm)?;
-                print_remove_report(&report);
+                if !confirm {
+                    render::header("安全模式清理", Some("DRY-RUN · 未修改系统"));
+                    render::info("未传入 --confirm，不会执行清理。");
+                    render::info("确认执行请加 --confirm:");
+                    render::hint_command(&format!(
+                        "{} safemode run --stage {} --confirm",
+                        render::bin_name(),
+                        render::path_arg(&stage)
+                    ));
+                    return Ok(());
+                }
+                render::progress("正在安全模式阶段执行清理并恢复普通启动标志...");
+                let report =
+                    run_safemode_stage(adapter.as_ref(), &stage, &backup_dir, !confirm)?;
+                render::remove_report(&report, None, None, "安全模式清理结果");
             }
             SafemodeCmd::Cancel => {
                 cancel_safemode(adapter.as_ref())?;
-                println!("已清除安全模式启动标志，恢复正常启动。");
+                render::header("安全模式", None);
+                render::success("已清除安全模式启动标志，恢复正常启动。");
             }
         },
         Commands::Immunize { action } => match action {
-            ImmunizeCmd::ExtractCert { file } => {
+            ImmunizeCmd::ExtractCert { file, json } => {
+                render::progress("正在读取文件签名证书...");
                 let info = extract_cert(adapter.as_ref(), &file)?;
-                println!("{}", serde_json::to_string_pretty(&info)?);
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&info)?);
+                } else {
+                    render::cert_info(&info);
+                }
             }
             ImmunizeCmd::Apply {
                 rule_pack,
@@ -352,11 +413,19 @@ fn main() -> Result<()> {
                 wdac,
                 out_dir,
                 confirm,
+                json,
             } => {
                 let pack = packs
                     .iter()
                     .find(|p| p.meta.id == rule_pack)
                     .ok_or_else(|| anyhow::anyhow!("找不到规则包: {}", rule_pack))?;
+                let dry_run = !confirm;
+                if dry_run {
+                    render::progress("正在生成免疫策略 XML 预览（不会修改系统）...");
+                } else {
+                    render::progress("正在应用免疫策略并写入系统...");
+                }
+                let state_path = out_dir.join("immunization-state.json");
                 let state = apply_immunization(
                     adapter.as_ref(),
                     pack,
@@ -366,38 +435,58 @@ fn main() -> Result<()> {
                         enable_applocker: applocker,
                         enable_wdac: wdac,
                         output_dir: out_dir,
-                        dry_run: !confirm,
+                        dry_run,
                     },
                 )?;
-                println!("{}", serde_json::to_string_pretty(&state)?);
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&state)?);
+                } else {
+                    render::immunization_state(&state, &state_path, dry_run);
+                }
             }
             ImmunizeCmd::Rollback { state, confirm } => {
                 if !confirm {
-                    println!("[DRY-RUN] 未传入 --confirm，不会修改系统。确认回滚请加 --confirm。");
+                    render::header("免疫回滚", Some("DRY-RUN · 未修改系统"));
+                    render::info("未传入 --confirm，不会修改系统。");
+                    render::info("确认回滚请执行:");
+                    render::hint_command(&format!(
+                        "{} immunize rollback --state {} --confirm",
+                        render::bin_name(),
+                        render::path_arg(&state)
+                    ));
                     return Ok(());
                 }
+                render::progress("正在回滚免疫策略...");
                 let updated = rollback_immunization(adapter.as_ref(), &state)?;
-                println!("免疫回滚完成，active = {}", updated.active);
+                render::header("免疫回滚", None);
+                render::success(&format!(
+                    "免疫回滚完成，active = {}。",
+                    updated.active
+                ));
             }
         },
         Commands::Watch { action } => match action {
             WatchCmd::Events { since_minutes, out } => {
+                render::progress(&format!("正在回溯最近 {since_minutes} 分钟的日志事件..."));
                 let events = inspect_recent_forensics(adapter.as_ref(), &packs, since_minutes)?;
-                if let Some(p) = out {
-                    write_json(&p, &events)?;
+                if let Some(ref p) = out {
+                    write_json(p, &events)?;
                 }
-                print_forensic_events(&events);
+                render::forensic_events(&events, out.as_deref());
             }
             WatchCmd::Live {
                 duration_secs,
                 poll_ms,
                 out,
             } => {
+                render::progress(&format!(
+                    "正在监听桌面 {duration_secs} 秒（每 {poll_ms} ms 轮询）..."
+                ));
                 let events = monitor_live(adapter.as_ref(), &packs, duration_secs, poll_ms)?;
-                if let Some(p) = out {
-                    write_json(&p, &events)?;
+                if let Some(ref p) = out {
+                    write_json(p, &events)?;
                 }
-                print_forensic_events(&events);
+                render::forensic_events(&events, out.as_deref());
             }
         },
     }
