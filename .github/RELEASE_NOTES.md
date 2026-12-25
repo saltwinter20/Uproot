@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/{{REPO}}/main/docs/assets/icon.png" width="96" height="96" alt="Uproot icon" />
+
 # Uproot {{TAG}}
 
 **Windows 卸载残留清理、启动项审计与顽固残留清除工具**  
@@ -13,10 +15,10 @@
 
 ### What's new in {{TAG}}
 
-- **Redesigned Cleanup Workbench** — single slim target card, minimal header stepper (`Target → Select → Preview → Verify` across workbench & verify tabs), full-width docked primary action bar, dedicated Dry-Run review modal, refined top completion card, and smooth CSS/Vue motion (`prefers-reduced-motion` aware).
-- **Safer elevated workflows** — added `uproot-cli immunize apply-target` for UAC-elevated target policy protection, better elevated CLI error log reporting, confirmation dialogs for `safeboot` / `Enforce` / rollback, disk session clearing on new task, and verify-report session consistency checks.
-- **Lower barrier to entry** — native file/folder picker buttons, **Pick from this PC** modal (desktop shortcuts / installed apps / running processes), context-aware drag-and-drop (certificate sample input on the Policy Protection tab), rule-pack selector & stale preview alerts.
-- **Faster triage & recovery** — clickable filter tabs, keyword search, per-group selection for multi-group scans, dismissible floating error banner, and one-click retry preview for failed items.
+- **Componentized desktop architecture** — split the monolithic `App.vue` into focused `layout/`, `modals/`, `views/`, `workbench/` SFCs, pure helpers (`src/lib/workbench.ts`), and `composables/`.
+- **Quality gates & user-accident tests** — added ESLint (`max-lines: 400`, Vue/TS recommended rules), Vitest real-world user-accident regression tests, and `lefthook` pre-commit checks (`typecheck` + `lint` + frontend/Rust tests).
+- **Release notes with product logo** — added the Uproot icon header to release notes.
+- Includes all `v0.4.0` improvements: redesigned Cleanup Workbench, dry-run review modal, refined top completion card, smooth motion, UAC-elevated target policy protection, native file picker, local target picker, search/filters, and one-click retry for failed items.
 
 ### Highlights
 
@@ -40,10 +42,10 @@
 
 ### {{TAG}} 更新要点
 
-- **清理工作台重构与动效**：压缩为单张目标摘要卡 + 顶栏极简步骤条（在「清理工作台」与「重启复检」间持续展示并在复检通过后全部标记 ✓）；底部通栏主操作按钮与独立 Dry-Run 预览弹窗；优化顶部清理完成卡片视觉层次；新增轻量 CSS/Vue 动效（支持减少动态效果偏好）。
-- **更安全的提权与确认流程**：新增 `uproot-cli immunize apply-target` 支持目标策略防护 UAC 提权；优化 Windows 提权子进程错误日志回传；为 `safeboot` / `Enforce` / 策略回滚补齐二次确认；开始新任务同步清理磁盘会话；校验复检会话与清理报告 ID 一致性。
-- **降低操作门槛**：新增原生文件/文件夹选择按钮、「从本机选择」弹窗（桌面快捷方式 / 已安装程序 / 运行中进程）、按页面分流拖放、策略防护页规则包选择与预览过期提醒。
-- **更顺手的筛选与重试**：支持可点击筛选标签、关键词搜索、多分组场景按组勾选、可关闭悬浮错误提示条，以及清理失败项一键生成重试预览。
+- **桌面端组件化重构**：将原先集中在 `App.vue` 的代码拆分为 `layout/`、`modals/`、`views/`、`workbench/` 组件、纯函数模块（`src/lib/workbench.ts`）与 `composables/`，功能与视觉效果保持不变。
+- **工程门禁与事故回归测试**：接入 ESLint（单组件/业务文件 400 行上限与 Vue/TS 规范）、Vitest 用户真实使用事故测试，以及 `lefthook` 本地提交门禁（类型检查 + lint + 前端/Rust 测试全部通过才允许提交）。
+- **发布说明增加产品 Logo**：在 Release 说明顶部展示 Uproot 图标。
+- 包含 `v0.4.0` 全部改动：清理工作台重构、独立 Dry-Run 预览弹窗、顶部完成卡片、轻量动效、目标策略防护 UAC 提权、原生文件选择器、本机目标选择弹窗、搜索筛选与失败项一键重试。
 
 ### 核心能力
 
