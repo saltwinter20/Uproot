@@ -204,8 +204,8 @@ describe('Real-world user accident guards', () => {
     expect(summary?.deferred).toBe(1)
 
     const groups = computeCleanupResultGroups(remove, t)
-    expect(groups[0].status).toBe('failed')
-    expect(groups[1].status).toBe('deferred_to_safe_mode')
+    expect(groups.at(0)?.status).toBe('failed')
+    expect(groups.at(1)?.status).toBe('deferred_to_safe_mode')
   })
 
   it('prevents leaking certificate thumbprint in target immunization preview unless opted in', async () => {
@@ -223,12 +223,15 @@ describe('Real-world user accident guards', () => {
     const validSha256 = validSha1 + '0123456789abcdef01234567'
     const parsed = parseThumbprints(`01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67, ${validSha1}\n${validSha256}; invalid`)
     expect(parsed).toEqual([validSha1.toUpperCase(), validSha256.toUpperCase(), 'INVALID'])
-    expect(validateThumbprintFormat(parsed[0])).toBe(true)
-    expect(validateThumbprintFormat(parsed[1])).toBe(true)
-    expect(validateThumbprintFormat(parsed[2])).toBe(false)
+    const firstTp = parsed.at(0) ?? ''
+    const secondTp = parsed.at(1) ?? ''
+    const thirdTp = parsed.at(2) ?? ''
+    expect(validateThumbprintFormat(firstTp)).toBe(true)
+    expect(validateThumbprintFormat(secondTp)).toBe(true)
+    expect(validateThumbprintFormat(thirdTp)).toBe(false)
     expect(hasValidImmunizeSelection(false, false, [])).toBe(false)
     expect(hasValidImmunizeSelection(true, false, [])).toBe(true)
-    expect(hasValidImmunizeSelection(false, false, [parsed[0]])).toBe(true)
+    expect(hasValidImmunizeSelection(false, false, [firstTp])).toBe(true)
   })
 
   it('filters findings cleanly without leaving empty groups or wrong mode state', () => {
@@ -248,8 +251,8 @@ describe('Real-world user accident guards', () => {
     })
     const safeModeGroups = groupAndFilterFindings(report, selected, 'safemode', '', (k) => ARTIFACT_KIND_LABELS[k])
     expect(safeModeGroups).toHaveLength(1)
-    expect(safeModeGroups[0].productName).toBe('AppB')
-    expect(safeModeGroups[0].items.map((i) => i.id)).toEqual(['b'])
+    expect(safeModeGroups.at(0)?.productName).toBe('AppB')
+    expect(safeModeGroups.at(0)?.items.map((i) => i.id)).toEqual(['b'])
 
     const queryGroups = groupAndFilterFindings(report, selected, 'all', 'alpha', (k) => ARTIFACT_KIND_LABELS[k])
     expect(queryGroups.map((g) => g.productName)).toEqual(['AppA'])
