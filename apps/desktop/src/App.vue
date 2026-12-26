@@ -114,13 +114,7 @@ const navItems = computed<NavItem[]>(() => [
   { id: 'watch', label: t('变更溯源'), icon: Activity },
   { id: 'rules', label: t('规则包'), icon: BookOpen },
 ])
-
-const compactSteps = computed(() => [
-  { n: 1, label: t('目标') },
-  { n: 2, label: t('选择') },
-  { n: 3, label: t('预览') },
-  { n: 4, label: t('复检') },
-])
+const compactSteps = computed(() => [{ n: 1, label: t('目标') }, { n: 2, label: t('选择') }, { n: 3, label: t('预览') }, { n: 4, label: t('复检') }])
 
 const sidecarMissingOnWindows = computed(
   () =>
@@ -228,22 +222,23 @@ onBeforeUnmount(() => {
         :verify-step-warning="wb.verifyStepWarning.value"
         :toast-msg="toastMsg"
       />
-      <div ref="mainScrollEl" class="flex-1 space-y-4 overflow-y-auto px-6 py-5" @click="wb.showFilterMenu.value = false">
+      <div ref="mainScrollEl" class="flex-1 overflow-y-auto px-6 py-6" @click="wb.showFilterMenu.value = false">
+        <div class="mx-auto w-full max-w-[1440px] space-y-4">
         <Transition name="card-reveal">
           <Alert v-if="sidecarMissingOnWindows" variant="warning">
-            <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+            <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
             <span>{{ t('未找到 uproot-cli.exe sidecar：普通用户权限下发起清理 / 安全模式 / 策略防护将无法通过 UAC 提权执行。请以管理员身份运行或将 uproot-cli.exe 放在同目录。') }}</span>
           </Alert>
         </Transition>
         <Transition name="card-reveal">
           <Alert v-if="busyText" variant="info">
-            <RefreshCw class="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
+            <RefreshCw class="mt-0.5 h-4 w-4 shrink-0 animate-spin stroke-[1.6]" />
             <span>{{ busyText }}</span>
           </Alert>
         </Transition>
         <Transition name="card-reveal">
           <Alert v-if="wb.sessionRestored.value" variant="info">
-            <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0" />
+            <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
             <div class="flex flex-1 flex-wrap items-center justify-between gap-2">
               <span>{{ t('已恢复上次会话数据（目标 / 扫描 / 清理报告）；可直接继续复检、安全模式或策略防护。') }}</span>
               <Button variant="ghost" size="sm" @click="wb.sessionRestored.value = false">{{ t('知道了') }}</Button>
@@ -283,7 +278,7 @@ onBeforeUnmount(() => {
                 @rollback="imm.handleRequestRollbackImmunize"
               />
               <Alert v-if="wb.scanReport.value?.warnings?.length" variant="warning">
-                <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+                <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
                 <div class="space-y-1 text-xs">
                   <div class="font-medium">{{ t('扫描提示（{count} 条）', { count: wb.scanReport.value.warnings.length }) }}</div>
                   <div v-for="(w, idx) in wb.scanReport.value.warnings" :key="idx" class="selectable">
@@ -368,6 +363,7 @@ onBeforeUnmount(() => {
             <RulesView v-else-if="activeTab === 'rules'" :rule-packs="rulePacks" />
           </div>
         </Transition>
+        </div>
       </div>
       <WorkbenchFooter
         :visible="activeTab === 'scan' && !!wb.scanReport.value && !wb.removeReport.value"

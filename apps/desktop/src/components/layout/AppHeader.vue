@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { Check, ChevronRight } from 'lucide-vue-next'
-import Badge from '@/components/ui/Badge.vue'
 
 defineProps<{
   title: string
@@ -13,52 +12,59 @@ defineProps<{
 </script>
 
 <template>
-  <header class="flex h-14 shrink-0 items-center justify-between border-b bg-card/80 px-6 backdrop-blur">
-    <div class="flex items-center gap-4">
-      <h1 class="text-base font-semibold tracking-tight">
+  <header class="flex h-14 shrink-0 items-center justify-between gap-4 border-b bg-card px-6">
+    <div class="flex min-w-0 items-center gap-5">
+      <h1 class="shrink-0 text-base font-semibold text-foreground">
         {{ title }}
       </h1>
       <div
         v-if="showStepper"
-        class="hidden items-center gap-1.5 text-xs md:flex"
+        class="hidden items-center gap-2 text-xs md:flex"
       >
         <template v-for="(step, idx) in steps" :key="step.n">
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-2">
             <span
-              class="flex h-4.5 w-4.5 items-center justify-center rounded-full text-[10px] font-semibold transition-colors"
+              class="flex h-5 w-5 items-center justify-center rounded-full font-mono text-xs font-medium tabular-nums transition-colors"
               :class="
                 step.n < workflowStep
-                  ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/30 dark:text-emerald-400'
+                  ? 'bg-success/12 text-success ring-1 ring-success/30'
                   : step.n === 4 && verifyStepWarning
-                    ? 'bg-amber-500/15 text-amber-700 ring-1 ring-amber-500/35 dark:text-amber-400'
+                    ? 'bg-warning/12 text-warning ring-1 ring-warning/35'
                     : step.n === workflowStep
-                      ? 'bg-primary text-primary-foreground'
+                      ? 'bg-brand text-brand-foreground'
                       : 'bg-muted text-muted-foreground'
               "
             >
-              <Check v-if="step.n < workflowStep" class="step-dot-done h-2.5 w-2.5 stroke-[3]" />
+              <Check v-if="step.n < workflowStep" class="step-dot-done h-3 w-3 stroke-[2.25]" />
               <span v-else-if="step.n === 4 && verifyStepWarning">!</span>
               <span v-else>{{ step.n }}</span>
             </span>
             <span
               :class="
                 step.n === 4 && verifyStepWarning
-                  ? 'font-medium text-amber-700 dark:text-amber-400'
+                  ? 'font-medium text-warning'
                   : step.n === workflowStep
                     ? 'font-medium text-foreground'
                     : step.n < workflowStep
-                      ? 'text-foreground/75'
+                      ? 'text-secondary-foreground'
                       : 'text-muted-foreground'
               "
             >{{ step.label }}</span>
           </div>
-          <ChevronRight v-if="idx < steps.length - 1" class="h-3 w-3 text-muted-foreground/45" />
+          <ChevronRight v-if="idx < steps.length - 1" class="h-3.5 w-3.5 stroke-[1.5] text-muted-foreground" />
         </template>
       </div>
     </div>
-    <div class="flex items-center gap-2">
+    <div class="flex shrink-0 items-center gap-2">
       <Transition name="badge-pop">
-        <Badge v-if="toastMsg" :key="toastMsg" variant="success">{{ toastMsg }}</Badge>
+        <div
+          v-if="toastMsg"
+          :key="toastMsg"
+          class="flex max-w-md items-center gap-2 rounded-lg border bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground"
+        >
+          <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
+          <span class="truncate">{{ toastMsg }}</span>
+        </div>
       </Transition>
     </div>
   </header>

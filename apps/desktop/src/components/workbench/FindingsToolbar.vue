@@ -36,61 +36,69 @@ const emit = defineEmits<{
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="flex flex-wrap items-center gap-3">
       <!-- Target strength segmented control -->
-      <div v-if="targetModeActive" class="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs">
+      <div v-if="targetModeActive" class="inline-flex rounded-lg border bg-muted/60 p-0.5 text-xs">
         <button
           type="button"
-          class="rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer"
-          :class="targetStrength === 'conservative' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'"
+          class="h-7 cursor-pointer rounded-md px-3 font-medium transition-[background-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          :class="targetStrength === 'conservative' ? 'surface-raised bg-card text-foreground shadow-[0_1px_2px_rgba(17,24,39,0.06)] dark:shadow-none' : 'text-muted-foreground hover:text-foreground'"
           @click="emit('change-strength', 'conservative')"
         >{{ t('保守') }}</button>
         <button
           type="button"
-          class="rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer"
-          :class="targetStrength === 'standard' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'"
+          class="h-7 cursor-pointer rounded-md px-3 font-medium transition-[background-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          :class="targetStrength === 'standard' ? 'surface-raised bg-card text-foreground shadow-[0_1px_2px_rgba(17,24,39,0.06)] dark:shadow-none' : 'text-muted-foreground hover:text-foreground'"
           @click="emit('change-strength', 'standard')"
         >{{ t('标准') }}</button>
         <button
           type="button"
-          class="rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer"
-          :class="targetStrength === 'thorough' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'"
+          class="h-7 cursor-pointer rounded-md px-3 font-medium transition-[background-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          :class="targetStrength === 'thorough' ? 'surface-raised bg-card text-foreground shadow-[0_1px_2px_rgba(17,24,39,0.06)] dark:shadow-none' : 'text-muted-foreground hover:text-foreground'"
           @click="emit('change-strength', 'thorough')"
         >{{ t('彻底') }}</button>
       </div>
       <div v-else class="flex items-center gap-2 text-xs">
-        <button type="button" class="text-foreground underline-offset-2 hover:underline cursor-pointer" @click="emit('select-all')">{{ t('全选可删') }}</button>
-        <span class="text-muted-foreground/50">|</span>
-        <button type="button" class="text-muted-foreground hover:text-foreground cursor-pointer" @click="emit('clear-selection')">{{ t('清空') }}</button>
+        <button type="button" class="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline" @click="emit('select-all')">{{ t('全选可删') }}</button>
+        <span class="text-border" aria-hidden="true">|</span>
+        <button type="button" class="cursor-pointer text-muted-foreground hover:text-foreground" @click="emit('clear-selection')">{{ t('清空') }}</button>
       </div>
 
-      <!-- Minimal filter tabs (only show special states when non-zero) -->
+      <!-- Minimal filter tabs using unified semantic tokens -->
       <div class="flex flex-wrap items-center gap-1 text-xs">
         <button
           type="button"
-          class="rounded-md px-2 py-1 transition-colors cursor-pointer"
-          :class="findingsFilter === 'all' ? 'bg-secondary font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'"
+          class="h-7 cursor-pointer rounded-md px-2.5 transition-[background-color,color] duration-150 tabular-nums"
+          :class="findingsFilter === 'all' ? 'bg-secondary font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'"
           @click="emit('update:findingsFilter', 'all')"
-        >{{ t('全部') }} <span class="tabular-nums opacity-75">{{ stats.total }}</span></button>
+        >{{ t('全部') }} <span class="ml-1 font-mono text-muted-foreground">{{ stats.total }}</span></button>
         <button
           v-if="stats.removable !== stats.total"
           type="button"
-          class="rounded-md px-2 py-1 transition-colors cursor-pointer"
-          :class="findingsFilter === 'removable' ? 'bg-secondary font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'"
+          class="h-7 cursor-pointer rounded-md px-2.5 transition-[background-color,color] duration-150 tabular-nums"
+          :class="findingsFilter === 'removable' ? 'bg-secondary font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'"
           @click="emit('toggle-filter', 'removable')"
-        >{{ t('可删') }} <span class="tabular-nums opacity-75">{{ stats.removable }}</span></button>
+        >{{ t('可删') }} <span class="ml-1 font-mono text-muted-foreground">{{ stats.removable }}</span></button>
         <button
           v-if="stats.protected > 0"
           type="button"
-          class="rounded-md px-2 py-1 transition-colors cursor-pointer"
-          :class="findingsFilter === 'protected' ? 'bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-400' : 'text-emerald-700/80 hover:bg-emerald-500/10 dark:text-emerald-400/80'"
+          class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 transition-[background-color,color] duration-150 tabular-nums"
+          :class="findingsFilter === 'protected' ? 'bg-success/12 font-medium text-success' : 'text-muted-foreground hover:bg-success/8 hover:text-success'"
           @click="emit('toggle-filter', 'protected')"
-        >{{ t('受保护') }} <span class="tabular-nums">{{ stats.protected }}</span></button>
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
+          <span>{{ t('受保护') }}</span>
+          <span class="font-mono">{{ stats.protected }}</span>
+        </button>
         <button
           v-if="stats.safemode > 0"
           type="button"
-          class="rounded-md px-2 py-1 transition-colors cursor-pointer"
-          :class="findingsFilter === 'safemode' ? 'bg-rose-500/15 font-medium text-rose-700 dark:text-rose-400' : 'text-rose-700/80 hover:bg-rose-500/10 dark:text-rose-400/80'"
+          class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 transition-[background-color,color] duration-150 tabular-nums"
+          :class="findingsFilter === 'safemode' ? 'bg-destructive/12 font-medium text-destructive' : 'text-muted-foreground hover:bg-destructive/8 hover:text-destructive'"
           @click="emit('toggle-filter', 'safemode')"
-        >{{ t('安全模式') }} <span class="tabular-nums">{{ stats.safemode }}</span></button>
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-destructive" aria-hidden="true" />
+          <span>{{ t('安全模式') }}</span>
+          <span class="font-mono">{{ stats.safemode }}</span>
+        </button>
       </div>
     </div>
 
@@ -100,17 +108,17 @@ const emit = defineEmits<{
           :value="findingsQuery"
           @input="emit('update:findingsQuery', eventInputValue($event))"
           type="text"
-          :placeholder="t('搜索…')"
-          class="h-8 w-44 rounded-md border bg-card px-2.5 pr-7 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+          :placeholder="t('搜索')"
+          class="h-8 w-48 rounded-lg border border-input bg-card px-3 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring"
         />
         <button
           v-if="findingsQuery"
           type="button"
           :aria-label="t('清空')"
-          class="absolute right-1.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+          class="absolute right-1.5 cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
           @click="emit('update:findingsQuery', '')"
         >
-          <X class="h-3 w-3" />
+          <X class="h-3.5 w-3.5 stroke-[1.75]" />
         </button>
       </div>
 
@@ -119,53 +127,53 @@ const emit = defineEmits<{
         <Button
           variant="outline"
           size="sm"
-          :class="(findingsFilter === 'high' || findingsFilter === 'selected') && 'border-primary text-primary'"
+          :class="(findingsFilter === 'high' || findingsFilter === 'selected') && 'border-brand text-brand'"
           @click="emit('update:showFilterMenu', !showFilterMenu)"
         >
-          <SlidersHorizontal class="h-3.5 w-3.5" />
+          <SlidersHorizontal class="h-3.5 w-3.5 stroke-[1.6]" />
           <span>{{ t('选项') }}</span>
         </Button>
         <Transition name="popover-pop">
           <div
             v-if="showFilterMenu"
-            class="absolute right-0 top-10 z-30 w-60 space-y-3 rounded-lg border bg-popover p-3 text-xs shadow-lg"
+            class="absolute right-0 top-10 z-30 w-60 space-y-3 rounded-xl border bg-popover p-3 text-xs shadow-[0_8px_24px_rgba(0,0,0,0.12)]"
           >
-            <div class="space-y-1.5">
-              <div class="font-medium text-muted-foreground">{{ t('过滤条件') }}</div>
+            <div class="space-y-1">
+              <div class="px-2 pb-1 font-medium text-muted-foreground">{{ t('过滤条件') }}</div>
               <button
                 type="button"
-                class="flex w-full items-center justify-between rounded-md px-2 py-1.5 hover:bg-accent cursor-pointer"
-                :class="findingsFilter === 'high' && 'bg-accent font-medium'"
+                class="flex h-8 w-full cursor-pointer items-center justify-between rounded-lg px-2 transition-colors hover:bg-accent"
+                :class="findingsFilter === 'high' && 'bg-accent font-medium text-foreground'"
                 @click="emit('toggle-filter', 'high')"
               >
                 <span>{{ t('仅看高置信') }}</span>
-                <span class="tabular-nums text-muted-foreground">{{ stats.high }}</span>
+                <span class="font-mono text-muted-foreground tabular-nums">{{ stats.high }}</span>
               </button>
               <button
                 type="button"
-                class="flex w-full items-center justify-between rounded-md px-2 py-1.5 hover:bg-accent cursor-pointer"
-                :class="findingsFilter === 'selected' && 'bg-accent font-medium'"
+                class="flex h-8 w-full cursor-pointer items-center justify-between rounded-lg px-2 transition-colors hover:bg-accent"
+                :class="findingsFilter === 'selected' && 'bg-accent font-medium text-foreground'"
                 @click="emit('toggle-filter', 'selected')"
               >
                 <span>{{ t('仅看已勾选') }}</span>
-                <span class="tabular-nums text-muted-foreground">{{ stats.selected }}</span>
+                <span class="font-mono text-muted-foreground tabular-nums">{{ stats.selected }}</span>
               </button>
               <button
                 v-if="hasActiveFilter"
                 type="button"
-                class="w-full rounded-md px-2 py-1 text-left text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                class="flex h-8 w-full cursor-pointer items-center rounded-lg px-2 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 @click="emit('reset-filters'); emit('update:showFilterMenu', false)"
               >
                 {{ t('清除筛选') }}
               </button>
             </div>
-            <div class="space-y-2 border-t pt-2.5">
-              <div class="font-medium text-muted-foreground">{{ t('清理选项') }}</div>
-              <label class="flex cursor-pointer items-center gap-2">
+            <div class="space-y-2 border-t pt-3">
+              <div class="px-2 font-medium text-muted-foreground">{{ t('清理选项') }}</div>
+              <label class="flex cursor-pointer items-center gap-2 px-2 py-0.5">
                 <Checkbox :model-value="runUninstallers" @update:model-value="(v) => emit('update:runUninstallers', v)" />
                 <span>{{ t('优先调用原卸载器') }}</span>
               </label>
-              <label class="flex cursor-pointer items-center gap-2">
+              <label class="flex cursor-pointer items-center gap-2 px-2 py-0.5">
                 <Checkbox :model-value="createRestorePoint" @update:model-value="(v) => emit('update:createRestorePoint', v)" />
                 <span>{{ t('创建系统还原点') }}</span>
               </label>

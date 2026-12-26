@@ -22,17 +22,17 @@ const emit = defineEmits<{
   <Transition name="bar-slide">
     <footer
       v-if="visible"
-      class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-card px-6 py-3.5 shadow-[0_-4px_16px_rgba(0,0,0,0.04)]"
+      class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-card px-6 py-3"
     >
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <span>
-          <strong class="font-semibold text-foreground tabular-nums">{{ t('已选 {count} 项可清理', { count: selectedCount }) }}</strong>
+        <span class="font-medium text-foreground tabular-nums">
+          {{ t('已选 {count} 项可清理', { count: selectedCount }) }}
         </span>
         <span class="text-xs text-muted-foreground">{{ t('将先预览方案，自动备份后执行') }}</span>
         <button
           v-if="selectedCount > 0"
           type="button"
-          class="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline cursor-pointer"
+          class="cursor-pointer text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
           @click="emit('clear')"
         >{{ t('清空') }}</button>
       </div>
@@ -48,20 +48,18 @@ const emit = defineEmits<{
         <Button
           v-if="hasPreview"
           variant="destructive"
-          size="lg"
           :disabled="busy || selectedCount === 0"
           @click="emit('confirm')"
         >
-          <Trash2 class="h-4 w-4" />
+          <Trash2 class="h-4 w-4 stroke-[1.6]" />
           {{ t('确认备份并清理 ({count})', { count: selectedCount }) }}
         </Button>
         <Button
           v-else
-          size="lg"
           :disabled="busy || selectedCount === 0"
           @click="emit('preview')"
         >
-          <Trash2 class="h-4 w-4" />
+          <Trash2 class="h-4 w-4 stroke-[1.6]" />
           {{ t('预览并准备清理 ({count})', { count: selectedCount }) }}
         </Button>
       </div>
