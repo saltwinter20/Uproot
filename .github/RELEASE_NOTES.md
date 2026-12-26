@@ -15,10 +15,10 @@
 
 ### What's new in {{TAG}}
 
-- **Strict Rust quality & safety hardening** — enabled workspace `unsafe_code = "forbid"` plus `clippy` anti-bypass lints (`allow_attributes`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`), `rustfmt`, abort-on-backup-failure protection, UTF-8 safe short IDs, stricter TOML rule validation, strongly typed Tauri command enums (`ImmunizationMode`, `PickKind`), and 13 new Rust accident/unit tests.
-- **Strict frontend typing, validation & anti-bypass gates** — enabled `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, strict type-aware ESLint (`consistent-type-assertions: "never"`, `no-floating-promises`, `no-explicit-any`, `no-non-null-assertion`, `ban-ts-comment`, `vue/no-v-html`), a cross-platform `lint:guards` check rejecting inline bypass comments, and `pnpm check` in CI.
-- **Real bug fixes & composable accident tests** — enforced certificate thumbprint validation before immunization preview/apply, aligned `prepare_safemode` return types (`used_uac_worker`), eliminated silent session-clear/init errors, validated demo `localStorage` JSON at runtime, replaced DOM/File `as` assertions with type-narrowing helpers, and added 6 composable/API regression tests (14 frontend tests total).
-- Includes all `v0.4.1` / `v0.4.0` improvements: componentized desktop workbench, dry-run review modal, completion card, motion, UAC-elevated target policy protection, native file picker, local target picker, and one-click retry for failed items.
+- **Desktop UI overhaul (unslop)** — switched light/dark themes to an Ink-Graphite neutral ramp anchored by the brand cobalt accent (`#2563eb` / `#5b92fa`) derived from `favicon.png`, unified CJK typography (`line-break: strict`, `text-balance`, `tabular-nums`, `JetBrains Mono` pairing), 4px spacing grid, aligned `h-14` header/sidebar datum, explicit non-bouncy motion curve, and consistent nested radii across all panels, views, and modals.
+- **Stronger workbench signals & cleaner chrome** — added a four-step pipeline strip on the entry screen, a finding-composition bar and confidence meter in the target summary card, a distinct active finding row rail with right-aligned artifact kind labels, an evidence score bar in the inspector, structured hairline metrics on rule packs, side-by-side `EN`/theme controls, and removed the active left border from the main sidebar navigation.
+- **TypeScript & Vite IDE fixes** — added ambient `src/vite-env.d.ts` (`*.vue`), enabled `"types": ["vite/client", "node"]` in `tsconfig.json` (fixing `TS2307` on `./App.vue` and `./assets/index.css`), removed deprecated `baseUrl`, and included `vite.config.ts` / `vitest.config.ts`.
+- Includes all `v0.4.2` / `v0.4.1` / `v0.4.0` improvements: strict Rust `unsafe_code = "forbid"` & clippy gates, strict frontend TypeScript & ESLint anti-bypass checks, regression test suites, Dry-Run review modal, UAC-elevated policy protection, and bilingual UI.
 
 ### Highlights
 
@@ -42,10 +42,10 @@
 
 ### {{TAG}} 更新要点
 
-- **Rust 严格安全与 Lint 加固**：启用 `unsafe_code = "forbid"` 与 `clippy` 防绕过规则（禁用 `allow`、`unwrap`、`expect`、`panic`、`todo`、`unimplemented`）、`rustfmt`、备份失败中止删除、`short_id` 防 UTF-8/短 ID 越界、规则包 `directory_prefixes` 安全校验、Tauri 强类型枚举参数（`ImmunizationMode` / `PickKind`），并新增 13 项 Rust 事故与单元测试。
-- **前端严格类型、ESLint 与防绕过门禁**：开启 `noUncheckedIndexedAccess`、`noImplicitOverride`、`noPropertyAccessFromIndexSignature` 与严格类型感知 ESLint（禁用 `any`、非空断言、`@ts-*`、`as` 断言与悬空 Promise），新增跨平台 `lint:guards` 拦截内联 `eslint-disable`/`@ts-*` 注释，并在 Windows Release CI 接入 `pnpm check`。
-- **真实问题修复与流程级事故测试**：在策略防护预览/应用前强制校验指纹格式、补齐 `prepare_safemode` 的 `used_uac_worker` 返回类型、消除清空会话与初始化异常被静默吞掉的问题、对演示 `localStorage` 会话做运行时结构校验、用类型守卫替代 DOM/File `as` 断言，并新增 6 项 composables / API 事故测试（前端共 14 项）。
-- 包含 `v0.4.1` / `v0.4.0` 全部能力：组件化工作台、Dry-Run 预览弹窗、完成态卡片、动效、目标策略防护 UAC 提权、原生文件选择器、本机目标选择弹窗与失败项一键重试。
+- **桌面端界面全面精修（unslop）**：引入浅色冷纸 / 深色 Graphite-Ink 中性色阶与提取自 `favicon.png` 的钴蓝品牌主色（`#2563eb` / `#5b92fa`），完善 CJK 排版（`line-break: strict`、`text-balance`、`tabular-nums` 与等宽字体搭档），统一 4px 网格、`h-14` 顶栏/侧边栏水平基线、嵌套圆角与单曲线克制动效。
+- **更清晰的工作台信息层级**：入口页新增四步流程导览条；目标摘要卡片新增常规可删 / 安全模式 / 受保护比例条与置信度指示器；发现列表右对齐类型列并强化选中行钴蓝左轨；证据检查器新增证据总分进度条；规则包页改为结构化指标栏；侧边栏底部语言与主题按钮改为并排精简布局，并移除左侧主导航栏激活态的左侧边线。
+- **TypeScript / Vite 工程类型修复**：补充 `src/vite-env.d.ts` 声明 `*.vue`，在 `tsconfig.json` 中启用 `"types": ["vite/client", "node"]`（解决 `main.ts` 对 `./App.vue` 与 `./assets/index.css` 的 `TS2307` 报错），移除已弃用的 `baseUrl`，并纳入 `vite.config.ts` / `vitest.config.ts`。
+- 包含 `v0.4.2` / `v0.4.1` / `v0.4.0` 全部安全与工程能力：Rust `unsafe_code = "forbid"` 与 clippy 防绕过门禁、前端严格 TypeScript / ESLint 检查、回归测试集、Dry-Run 预览弹窗、UAC 策略防护与中英双语界面。
 
 ### 核心能力
 
