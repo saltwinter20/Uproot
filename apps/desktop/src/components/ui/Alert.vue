@@ -4,15 +4,15 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
 const alertVariants = cva(
-  'relative w-full rounded-lg border px-4 py-3 text-sm flex gap-3 items-start',
+  'relative flex w-full items-start gap-3 rounded-lg border px-4 py-3 text-sm leading-relaxed',
   {
     variants: {
       variant: {
-        default: 'bg-card text-foreground border-border',
-        warning: 'border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200',
-        destructive: 'border-destructive/30 bg-destructive/10 text-destructive',
-        success: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200',
-        info: 'border-sky-500/30 bg-sky-500/10 text-sky-900 dark:text-sky-200',
+        default: 'border-border bg-card text-foreground',
+        warning: 'border-warning/25 bg-warning/8 text-warning',
+        destructive: 'border-destructive/25 bg-destructive/8 text-destructive',
+        success: 'border-success/25 bg-success/8 text-success',
+        info: 'border-info/25 bg-info/8 text-info',
       },
     },
     defaultVariants: {
