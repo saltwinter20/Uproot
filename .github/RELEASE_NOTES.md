@@ -15,11 +15,11 @@
 
 ### What's new in {{TAG}}
 
-- **Streamlined 4-tab information architecture & instant entry** — consolidated desktop navigation from 6 flat tabs down to 4 (`Cleanup` / `Guard & Watch` / `Backups` / `Rules & Advanced`). `Post-reboot Verify` and `Safe Mode` now live contextually inside the cleanup workflow with clear sidebar/header reminders when armed or pending. Extracted a reusable `TargetCandidatePanel` embedded right on the first screen so users can pick desktop shortcuts, installed apps, or running processes immediately (with warning surfacing and Public Desktop badges).
-- **Safer, unified Dry-Run review & honest states** — eliminated stacked confirmation modals by unifying option toggles (in-place preview refresh), phase breakdown, per-item planned action descriptions, and final execution inside `DryRunModal`. Added honest `custom` strength reporting, low-confidence skip counts, accurate `safeboot` armed detection, and structured `RestoreResult` (`restored_count` / `used_uac_worker`) instead of hardcoded restore counts. Added `Escape`-to-close, backdrop dismiss, `aria-label`, and focus restoration via `useModalA11y` across all modals, plus an elapsed-time busy indicator.
-- **New Backups, Live Watch, Admin Relaunch & Rule Details** — added Tauri commands `list_backups` (newest-first, corrupt-manifest tolerant), `monitor_live_events` (5–120s bounded, `spawn_blocking`) and `collect_forensic_events` with optional target-profile classification, and Windows `relaunch_as_admin` (`RunAs`). Expanded `RulePackSummary` to surface product names, services, drivers, task/shortcut patterns, and false-positive exclusions directly in `RulesView` alongside an embedded Safe Mode shortcut.
-- **Refactors, lockfile & regression tests** — extracted `useWorkbenchSelection` and `WorkbenchMainView` to stay within the 400-line ESLint gate, tracked `apps/desktop/src-tauri/Cargo.lock` for reproducible desktop builds, added Rust unit tests in `src-tauri`, and added `ux-overhaul-accidents.test.ts` covering strength honesty, Dry-Run phases, verify stats, restore messages, target-profile watch toggles, and English i18n completeness.
-- Includes all `v0.4.3` / `v0.4.2` / `v0.4.1` / `v0.4.0` improvements: Graphite-Ink / cobalt UI overhaul, strict Rust `unsafe_code = "forbid"` & clippy gates, strict frontend TypeScript & ESLint anti-bypass checks, and bilingual UI.
+- **Plain-language minimal entry & progressive-disclosure workbench** — redesigned the home screen around a single search/drop bar with a unified software list and monogram badges (`plainFindings.ts`), moving the 3-category picker filter into a compact popover and adding a centered 4-step header stepper (`Select › Review › Clean › Verify`). Replaced the always-open technical toolbar/inspector with plain-language finding groups (`background` / `app_and_icons` / `sources`), a calm right-hand `CleanupSummaryCard`, and an on-demand slide-over `EvidenceDrawer` with localized `EVIDENCE_SOURCE_LABELS`.
+- **reka-ui + motion-v component & animation upgrade** — added `motion-v` (with peer `@vueuse/core`) and unified calm motion tokens (`src/lib/motion.ts`), wrapped 12 new shadcn-vue-style `reka-ui` primitives (`Dialog`, `AlertDialog`, `Collapsible`, `Popover`, `Progress`, `ScrollArea`, `SegmentedTabs`, `Select`, `Separator`, `StrengthToggle`, `Switch`, `Tooltip`) plus animated `Checkbox`, migrated every modal/tab/accordion/native `<select>` across all views and cards, removed `useModalA11y.ts`, extracted `AppOverlays.vue`, and tuned light/dark semantic contrast.
+- **Re-verify entry bug fixes** — kept a visible **Verify now** action on `CleanupCompletionCard` even when locked/failed items are present, added `showVerifyButton` / `open-verify` to `SafeModeView` with immediate boot-state syncing via `useSafeMode`'s `onBootStateChanged` callback, and added a direct **Verify now** button to the restored-session banner in `App.vue`.
+- **Expanded i18n regression guards** — updated `ux-overhaul-accidents.test.ts` to verify English translations for `EVIDENCE_SOURCE_LABELS` and new plain-language UI copy with no leftover CJK.
+- Includes all `v0.5.0` / `v0.4.3` / `v0.4.2` / `v0.4.1` / `v0.4.0` improvements: 4-tab navigation, unified Dry-Run review modal, backup management, live monitoring, Windows `relaunch_as_admin`, rule pack exclusion details, strict Rust & frontend lint/type/test gates, and bilingual UI.
 
 ### Highlights
 
@@ -43,11 +43,11 @@
 
 ### {{TAG}} 更新要点
 
-- **四栏信息架构收敛与首屏直选本机目标**：桌面端导航由 6 个平级页收敛为 4 个（`清理` / `防复活与监测` / `备份与恢复` / `规则与高级`），`重启复检` 与 `安全模式` 调整为清理流程内上下文子视图，并在已武装或待复检时于侧栏/顶栏提醒；抽离可复用 `TargetCandidatePanel` 直接内嵌到首屏，打开即可点选桌面快捷方式、已安装程序或运行中进程，并透出警告与公共桌面标记。
-- **合并 Dry-Run 确认弹窗、无障碍与诚实状态反馈**：移除双层叠加确认弹窗，在 `DryRunModal` 内一站式完成选项切换（原地刷新预览）、分阶段摘要、逐项动作说明与执行清理；新增 `custom` 自定义强度与低置信跳过计数、准确 `safeboot` 状态判定、结构化 `RestoreResult`（不再在 UAC 子进程场景硬编码返回 `1`）；通过 `useModalA11y` 为全部弹窗补齐 `Esc` 关闭、点遮罩关闭、`aria-label` 与焦点恢复，并增加操作耗时计时器。
-- **新增备份管理、实时监测、管理员重启与规则详情**：Tauri 后端新增 `list_backups`（倒序并跳过损坏清单）、`monitor_live_events`（5–120s 限幅、`spawn_blocking`）、支持目标画像归类的 `collect_forensic_events` / 实时监测，以及 Windows `relaunch_as_admin`（`RunAs`）；`RulePackSummary` 与 `RulesView` 完整透出产品、服务、驱动、任务/快捷方式模式及防误报排除项，并内嵌安全模式入口。
-- **组件拆分、依赖锁定与事故回归测试**：拆分 `useWorkbenchSelection` 与 `WorkbenchMainView` 以遵守 ESLint 400 行规范；提交 `apps/desktop/src-tauri/Cargo.lock` 锁定桌面端依赖；新增 Rust 单元测试与前端 `ux-overhaul-accidents.test.ts`（覆盖强度诚实度、Dry-Run 阶段、复检统计、恢复提示、目标匹配开关及英文词条无残留中文校验）。
-- 包含 `v0.4.3` / `v0.4.2` / `v0.4.1` / `v0.4.0` 全部界面与工程能力：Graphite-Ink / 钴蓝主题精修、Rust `unsafe_code = "forbid"` 与 clippy 防绕过门禁、前端严格 TypeScript / ESLint 检查与中英双语界面。
+- **极简首页与白话渐进式披露工作台**：重构首页为单一搜索/拖入入口 + 带 monogram 徽标的合并软件列表（`plainFindings.ts`），将三类筛选收进轻量弹出菜单，顶部居中常驻 4 步进度条（`选软件 › 看清单 › 备份清理 › 复检`）；移除常驻技术工具栏与侧边检查器，改为白话分组清单（`background` / `app_and_icons` / `sources`）+ 右侧冷静总结卡 `CleanupSummaryCard` + 按需滑出抽屉 `EvidenceDrawer`（含 `EVIDENCE_SOURCE_LABELS` 证据来源中文标签）。
+- **reka-ui + motion-v 组件化与动效升级**：引入 `motion-v`（及 peer 依赖 `@vueuse/core`）与统一克制动效令牌（`src/lib/motion.ts`），封装 12 个 shadcn-vue 风格 `reka-ui` 原语组件（`Dialog`、`AlertDialog`、`Collapsible`、`Popover`、`Progress`、`ScrollArea`、`SegmentedTabs`、`Select`、`Separator`、`StrengthToggle`、`Switch`、`Tooltip`）并升级 `Checkbox`；全面替换手写弹窗、折叠、分段 Tab 与原生 `<select>`，移除 `useModalA11y.ts`、抽离全局浮层 `AppOverlays.vue`，并微调浅/深色语义对比度。
+- **修复 3 处复检入口问题**：`CleanupCompletionCard` 在存在锁定/失败项时固定保留「立即复检」按钮；`SafeModeView` 新增 `showVerifyButton` / `open-verify`，并通过 `useSafeMode` 的 `onBootStateChanged` 回调即时同步启动状态；`App.vue` 恢复上次会话提示条新增直达「立即复检」按钮。
+- **补齐双语回归测试**：在 `ux-overhaul-accidents.test.ts` 中新增 `EVIDENCE_SOURCE_LABELS` 与新增白话文案的英文无残留中文检查。
+- 包含 `v0.5.0` / `v0.4.3` / `v0.4.2` / `v0.4.1` / `v0.4.0` 全部能力：四栏架构、合并 Dry-Run 预览确认弹窗、备份管理、实时监测、Windows `relaunch_as_admin`、规则排除详情、Rust / 前端严格门禁与中英双语界面。
 
 ### 核心能力
 

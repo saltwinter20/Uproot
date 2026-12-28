@@ -1,6 +1,6 @@
 [package]
 name = "uproot-desktop"
-version = "0.5.0"
+version = "0.6.0"
 description = "Tauri 2 desktop UI shell for Uproot"
 authors = ["saltwinter"]
 license = "MIT"
