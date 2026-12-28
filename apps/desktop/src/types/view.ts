@@ -1,11 +1,15 @@
 import type { Component } from 'vue'
 import type { ActionOutcome, Finding } from '@/types/uproot'
 
-export type NavTab = 'scan' | 'verify' | 'safemode' | 'immunize' | 'watch' | 'rules'
+export type NavTab = 'scan' | 'guard' | 'backups' | 'rules'
+export type WorkbenchSubView = 'main' | 'verify' | 'safemode'
+export type GuardSubTab = 'policy' | 'watch'
 export type EntryMode = 'target' | 'rulepack'
 export type Strength = 'conservative' | 'standard' | 'thorough'
+export type EffectiveStrength = Strength | 'custom'
 export type FindingFilter = 'all' | 'removable' | 'protected' | 'safemode' | 'high' | 'selected'
 export type PickerTab = 'shortcuts' | 'installed' | 'processes'
+export type VerifyFilter = 'all' | 'removed' | 'still_present' | 'newly_appeared' | 'protected_kept' | 'unverified'
 
 export interface NavItem {
   id: NavTab
@@ -54,5 +58,26 @@ export interface FindingStats {
   protected: number
   safemode: number
   high: number
+  lowRemovable: number
   selected: number
+}
+
+export interface PhaseBreakdownItem {
+  phase: number
+  label: string
+  count: number
+}
+
+export interface VerifyStats {
+  total: number
+  removed: number
+  stillPresent: number
+  newlyAppeared: number
+  protectedKept: number
+  unverified: number
+}
+
+export interface SelectionSummaryResult {
+  ids: string[]
+  skippedLowCount: number
 }

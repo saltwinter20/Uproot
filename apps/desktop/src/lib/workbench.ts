@@ -1,4 +1,5 @@
 import type {
+  ArtifactKind,
   CleanupPlan,
   Finding,
   LastSession,
@@ -10,11 +11,15 @@ import type {
 } from '@/types/uproot'
 import type {
   CleanupResultGroup,
+  EffectiveStrength,
   FindingFilter,
   FindingGroup,
   FindingStats,
+  PhaseBreakdownItem,
   RemoveSummary,
+  SelectionSummaryResult,
   Strength,
+  VerifyStats,
 } from '@/types/view'
 
 type TranslateFn = (key: string, vars?: Record<string, string | number | boolean>) => string
@@ -53,6 +58,156 @@ export function selectRemovableIds(report: ScanReport): string[] {
     .map((f) => f.id)
 }
 
+export function selectRemovableWithSummary(findings: Finding[]): SelectionSummaryResult {
+  const ids: string[] = []
+  let skippedLowCount = 0
+  for (const f of findings) {
+    if (!f.removable) continue
+    if (f.confidence === 'low') {
+      skippedLowCount += 1
+      continue
+    }
+    ids.push(f.id)
+  }
+  return { ids, skippedLowCount }
+}
+
+export function resolveEffectiveStrength(
+  report: ScanReport | null,
+  selectedIds: Set<string>,
+): EffectiveStrength {
+  if (!report) return 'standard'
+  const matches = (strength: Strength): boolean => {
+    const preset = idsForStrength(report, strength)
+    if (preset.length !== selectedIds.size) return false
+    return preset.every((id) => selectedIds.has(id))
+  }
+  if (matches('conservative')) return 'conservative'
+  if (matches('standard')) return 'standard'
+  if (matches('thorough')) return 'thorough'
+  return 'custom'
+}
+
+export function computeStrengthCounts(report: ScanReport | null): Record<Strength, number> {
+  if (!report) return { conservative: 0, standard: 0, thorough: 0 }
+  return {
+    conservative: idsForStrength(report, 'conservative').length,
+    standard: idsForStrength(report, 'standard').length,
+    thorough: idsForStrength(report, 'thorough').length,
+  }
+}
+
+export function isSafeBootArmed(bootState: string | null | undefined): boolean {
+  if (!bootState) return false
+  const low = bootState.toLowerCase()
+  return low.includes('safeboot') && !low.includes('normal')
+}
+
+export function removalPhaseForKind(kind: ArtifactKind): number {
+  switch (kind) {
+    case 'scheduled_task':
+    case 'wmi_subscription':
+    case 'run_key':
+    case 'startup_file':
+      return 1
+    case 'service':
+      return 2
+    case 'process':
+      return 3
+    case 'driver':
+      return 4
+    case 'com_or_shell_extension':
+      return 5
+    case 'installed_app':
+      return 6
+    case 'shortcut':
+      return 7
+    case 'cache_installer':
+      return 8
+    case 'program_directory':
+      return 9
+    case 'registry_leftover':
+      return 10
+    case 'user_profile_data':
+      return 255
+  }
+}
+
+export function buildPhaseBreakdown(
+  items: Finding[],
+  t: TranslateFn,
+): PhaseBreakdownItem[] {
+  const buckets = new Map<number, { label: string; count: number }>()
+  const groupFor = (phase: number): { order: number; label: string } => {
+    if (phase <= 1) return { order: 1, label: t('停止自启与触发器') }
+    if (phase <= 4) return { order: 2, label: t('停止服务、进程与驱动') }
+    if (phase <= 6) return { order: 3, label: t('卸载主程序与扩展') }
+    if (phase <= 8) return { order: 4, label: t('清理快捷方式与缓存安装包') }
+    return { order: 5, label: t('删除程序目录与注册表残留') }
+  }
+  for (const item of items) {
+    if (!item.removable) continue
+    const g = groupFor(removalPhaseForKind(item.kind))
+    const prev = buckets.get(g.order)
+    if (prev) prev.count += 1
+    else buckets.set(g.order, { label: g.label, count: 1 })
+  }
+  return Array.from(buckets.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([phase, val]) => ({ phase, label: val.label, count: val.count }))
+}
+
+export function describePlannedAction(
+  item: Finding | undefined,
+  runUninstallers: boolean,
+  t: TranslateFn,
+): string {
+  if (!item) return t('执行前自动备份')
+  if (item.likely_needs_safemode) return t('可能被占用/锁定，失败后自动转入安全模式队列')
+  if (runUninstallers && item.kind === 'installed_app' && item.uninstall_cmd) {
+    return t('优先调用官方卸载器卸载，并提前记录备份清单')
+  }
+  switch (item.kind) {
+    case 'scheduled_task':
+      return t('导出任务 XML 备份后删除计划任务')
+    case 'wmi_subscription':
+      return t('备份后移除 WMI 持久化事件订阅')
+    case 'run_key':
+    case 'registry_leftover':
+      return t('导出 .reg 备份后删除注册表项')
+    case 'startup_file':
+    case 'shortcut':
+      return t('复制原快捷方式备份后删除')
+    case 'service':
+      return t('尝试停止并移除系统服务（可能需重启）')
+    case 'process':
+      return t('结束目标进程以解除文件占用')
+    case 'driver':
+      return t('尝试停止并移除驱动服务（锁定则转安全模式）')
+    case 'com_or_shell_extension':
+      return t('备份后注销 COM/Shell 扩展')
+    case 'installed_app':
+      return t('备份卸载项后移除安装登记')
+    case 'cache_installer':
+    case 'program_directory':
+      return t('移入/备份后删除目标文件或目录')
+    case 'user_profile_data':
+      return t('受保护项，默认跳过')
+  }
+}
+
+export function computeVerifyStats(report: VerifyReport | null): VerifyStats {
+  const entries = report?.entries ?? []
+  return {
+    total: entries.length,
+    removed: entries.filter((e) => e.status === 'removed').length,
+    stillPresent: entries.filter((e) => e.status === 'still_present').length,
+    newlyAppeared: entries.filter((e) => e.status === 'newly_appeared').length,
+    protectedKept: entries.filter((e) => e.status === 'protected_kept').length,
+    unverified: entries.filter((e) => e.status === 'unverified').length,
+  }
+}
+
 export function computeWorkflowStep(
   scanReport: ScanReport | null,
   cleanupPlan: CleanupPlan | null,
@@ -82,6 +237,7 @@ export function computeFindingStats(
     protected: all.filter((f) => !f.removable).length,
     safemode: all.filter((f) => f.likely_needs_safemode).length,
     high: all.filter((f) => f.confidence === 'high').length,
+    lowRemovable: all.filter((f) => f.removable && f.confidence === 'low').length,
     selected: selectedIds.size,
   }
 }

@@ -247,6 +247,7 @@ describe('Real-world user accident guards', () => {
       protected: 1,
       safemode: 1,
       high: 3,
+      lowRemovable: 0,
       selected: 1,
     })
     const safeModeGroups = groupAndFilterFindings(report, selected, 'safemode', '', (k) => ARTIFACT_KIND_LABELS[k])

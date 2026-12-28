@@ -23,13 +23,14 @@ import type {
   SystemStatus,
   TargetAnalysis,
 } from '@/types/uproot'
-import type { ConfirmDialogState, NavTab } from '@/types/view'
+import type { ConfirmDialogState, GuardSubTab, NavTab } from '@/types/view'
 
 interface ImmunizationDeps {
   status: Ref<SystemStatus | null>
   targetAnalysis: Ref<TargetAnalysis | null>
   targetModeActive: Ref<boolean>
   activeTab: Ref<NavTab>
+  guardSubTab: Ref<GuardSubTab>
   busy: Ref<boolean>
   busyText: Ref<string | null>
   errorMsg: Ref<string | null>
@@ -169,7 +170,8 @@ export function useImmunization(deps: ImmunizationDeps) {
       await nextTick()
       document.getElementById('target-imm-preview')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } else {
-      deps.activeTab.value = 'immunize'
+      deps.activeTab.value = 'guard'
+      deps.guardSubTab.value = 'policy'
     }
   }
 

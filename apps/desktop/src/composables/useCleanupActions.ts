@@ -1,4 +1,5 @@
 import { nextTick, type Ref } from 'vue'
+import { formatRestoreMessage } from '@/composables/useBackups'
 import {
   buildCleanupPlan,
   executeCleanupPlan,
@@ -14,15 +15,16 @@ import type {
   ScanReport,
   TargetAnalysis,
   TargetProfile,
+  VerifyReport,
 } from '@/types/uproot'
-import type { ConfirmDialogState, NavTab } from '@/types/view'
+import type { ConfirmDialogState, NavTab, WorkbenchSubView } from '@/types/view'
 
 interface CleanupActionDeps {
   scanReport: Ref<ScanReport | null>
   cleanupPlan: Ref<CleanupPlan | null>
   dryRunReport: Ref<RemoveReport | null>
   removeReport: Ref<RemoveReport | null>
-  verifyReport: Ref<import('@/types/uproot').VerifyReport | null>
+  verifyReport: Ref<VerifyReport | null>
   verifyProfile: Ref<TargetProfile | null>
   targetAnalysis: Ref<TargetAnalysis | null>
   targetModeActive: Ref<boolean>
@@ -33,8 +35,10 @@ interface CleanupActionDeps {
   runUninstallers: Ref<boolean>
   createRestorePoint: Ref<boolean>
   dryRunModalOpen: Ref<boolean>
+  previewRefreshing: Ref<boolean>
   showCleanupDetails: Ref<boolean>
   activeTab: Ref<NavTab>
+  workbenchSubView: Ref<WorkbenchSubView>
   busy: Ref<boolean>
   busyText: Ref<string | null>
   errorMsg: Ref<string | null>
@@ -45,13 +49,15 @@ interface CleanupActionDeps {
 }
 
 export function useCleanupActions(deps: CleanupActionDeps) {
-  async function handleNextStep() {
+  async function handleNextStep(options?: { keepModalOpen?: boolean }) {
     if (!deps.scanReport.value) return
     if (deps.selectedIds.value.size === 0) {
       deps.errorMsg.value = t('请先勾选至少一个可清理项目。')
       return
     }
-    deps.busy.value = true
+    const refreshing = !!options?.keepModalOpen && deps.dryRunModalOpen.value
+    if (refreshing) deps.previewRefreshing.value = true
+    else deps.busy.value = true
     deps.busyText.value = t('正在生成清理方案并执行 Dry-Run 预览（不修改系统）…')
     deps.errorMsg.value = null
     try {
@@ -64,11 +70,14 @@ export function useCleanupActions(deps: CleanupActionDeps) {
       deps.cleanupPlan.value = plan
       deps.dryRunReport.value = await executeCleanupPlan(plan, true)
       deps.dryRunModalOpen.value = true
-      deps.showToast(t('Dry-Run 预览已生成，未修改系统；确认无误后可执行真实清理'))
+      if (!refreshing) {
+        deps.showToast(t('Dry-Run 预览已生成，未修改系统；确认无误后可执行真实清理'))
+      }
     } catch (e) {
       deps.errorMsg.value = String(e)
     } finally {
-      deps.busy.value = false
+      deps.previewRefreshing.value = false
+      if (!refreshing) deps.busy.value = false
       deps.busyText.value = null
     }
   }
@@ -85,6 +94,7 @@ export function useCleanupActions(deps: CleanupActionDeps) {
       deps.dryRunReport.value = null
       deps.dryRunModalOpen.value = false
       deps.verifyReport.value = null
+      deps.workbenchSubView.value = 'main'
       deps.verifyProfile.value = deps.targetModeActive.value
         ? deps.targetAnalysis.value?.profile ?? null
         : null
@@ -103,23 +113,14 @@ export function useCleanupActions(deps: CleanupActionDeps) {
     }
   }
 
-  function handleRequestCleanup() {
+  /**
+   * Executes the verified plan directly from the unified DryRunModal (no stacked
+   * second modal). Still refuses to run if no dry-run preview was generated.
+   */
+  async function handleRequestCleanup() {
     const plan = deps.cleanupPlan.value
-    if (!plan || !deps.dryRunReport.value) return
-    deps.askConfirm({
-      title: t('确认执行真实清理？'),
-      message: t('即将处理 {count} 项目标。执行前会自动生成备份清单，便于后续恢复。', {
-        count: plan.items.length,
-      }),
-      bullets: [
-        t('调用原卸载器：{value}', { value: t(deps.runUninstallers.value ? '是' : '否') }),
-        t('创建系统还原点：{value}', { value: t(deps.createRestorePoint.value ? '是' : '否') }),
-        t('需要管理员权限时，Windows 客户端会通过 UAC 调用 uproot-cli.exe'),
-      ],
-      confirmLabel: t('确认备份并清理'),
-      danger: true,
-      action: performRealCleanup,
-    })
+    if (!plan || !deps.dryRunReport.value || deps.previewRefreshing.value) return
+    await performRealCleanup()
   }
 
   async function handleRetryFailed() {
@@ -132,6 +133,7 @@ export function useCleanupActions(deps: CleanupActionDeps) {
     deps.verifyReport.value = null
     deps.dryRunReport.value = null
     deps.cleanupPlan.value = null
+    deps.workbenchSubView.value = 'main'
     deps.resetFindingFilters()
     deps.selectedIds.value = new Set(targets.map((f) => f.id))
     deps.expandedGroups.value = new Set(targets.map((f) => f.product_name))
@@ -170,7 +172,10 @@ export function useCleanupActions(deps: CleanupActionDeps) {
 
   async function handleVerifyAndShow() {
     await handleVerify()
-    if (deps.verifyReport.value) deps.activeTab.value = 'verify'
+    if (deps.verifyReport.value) {
+      deps.activeTab.value = 'scan'
+      deps.workbenchSubView.value = 'verify'
+    }
   }
 
   function handleRequestRestoreBackup() {
@@ -190,8 +195,8 @@ export function useCleanupActions(deps: CleanupActionDeps) {
         deps.busyText.value = t('正在从备份清单恢复…')
         deps.errorMsg.value = null
         try {
-          await restoreBackup(manifest)
-          deps.showToast(t('已发起备份清单恢复操作'))
+          const result = await restoreBackup(manifest)
+          deps.showToast(formatRestoreMessage(result.restored_count))
         } catch (e) {
           deps.errorMsg.value = String(e)
         } finally {

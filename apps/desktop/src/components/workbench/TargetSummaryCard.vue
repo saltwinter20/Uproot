@@ -23,6 +23,7 @@ const emit = defineEmits<{
   'update:dragActive': [value: boolean]
   'browser-drop': [ev: DragEvent]
   'change-target': []
+  'reanalyze-target': []
   'rule-scan': []
   'preview-target-immunize': []
 }>()
@@ -31,10 +32,14 @@ const detailCount = computed(() => {
   if (!props.targetAnalysis) return 0
   return (
     props.targetAnalysis.source_candidates.length +
-    props.targetAnalysis.notes.length +
-    props.targetAnalysis.alternatives.length
+    props.targetAnalysis.alternatives.length +
+    props.targetAnalysis.profile.identity_evidence.length
   )
 })
+
+const topSources = computed(() =>
+  (props.targetAnalysis?.source_candidates ?? []).slice(0, 3),
+)
 
 const composition = computed(() => {
   const list = props.scanReport.findings
@@ -103,22 +108,30 @@ const composition = computed(() => {
         </div>
       </div>
 
-      <div class="flex shrink-0 items-center gap-2">
+      <div class="flex shrink-0 flex-wrap items-center gap-2">
         <Button
-          v-if="targetAnalysis && targetModeActive"
-          variant="ghost"
+          v-if="targetAnalysis && targetModeActive && !hasTargetImmPreview"
+          variant="outline"
           size="sm"
-          @click="emit('update:showDetails', !showDetails)"
+          :disabled="busy"
+          @click="emit('preview-target-immunize')"
         >
-          <span class="tabular-nums">{{ showDetails ? t('收起详情') : t('详情') }} ({{ detailCount }})</span>
-          <ChevronDown
-            class="h-3.5 w-3.5 stroke-[1.6] transition-transform duration-150"
-            :class="showDetails && 'rotate-180'"
-          />
+          <ShieldCheck class="h-3.5 w-3.5 stroke-[1.6]" />
+          {{ t('防护此目标') }}
         </Button>
         <Button
           v-if="targetAnalysis && targetModeActive"
           variant="outline"
+          size="sm"
+          :disabled="busy"
+          @click="emit('reanalyze-target')"
+        >
+          <RefreshCw :class="['h-3.5 w-3.5 stroke-[1.6]', busy && 'animate-spin']" />
+          {{ t('重新分析') }}
+        </Button>
+        <Button
+          v-if="targetAnalysis && targetModeActive"
+          variant="ghost"
           size="sm"
           :disabled="busy"
           @click="emit('change-target')"
@@ -172,19 +185,53 @@ const composition = computed(() => {
             {{ t('受保护') }} <span class="font-mono font-medium text-foreground">{{ composition.protectedCount }}</span>
           </span>
         </div>
-        <span
-          v-if="targetAnalysis && targetModeActive && targetAnalysis.notes.length && !showDetails"
-          class="inline-flex min-w-0 items-center gap-1.5 text-warning"
+        <button
+          v-if="targetAnalysis && targetModeActive"
+          type="button"
+          class="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-secondary-foreground hover:text-foreground"
+          @click="emit('update:showDetails', !showDetails)"
         >
-          <AlertTriangle class="h-3.5 w-3.5 shrink-0 stroke-[1.6]" />
-          <span class="truncate">{{ localizeTargetNote(targetAnalysis.notes.at(0) ?? '') }}</span>
-        </span>
+          <span class="tabular-nums">{{ showDetails ? t('收起识别详情') : t('展开识别详情与技术信息') }} ({{ detailCount }})</span>
+          <ChevronDown
+            class="h-3.5 w-3.5 stroke-[1.6] transition-transform duration-150"
+            :class="showDetails && 'rotate-180'"
+          />
+        </button>
       </div>
     </div>
 
-    <div v-if="targetAnalysis && targetModeActive && showDetails" class="grid grid-cols-12 gap-4 border-t pt-4">
-      <div class="col-span-7 space-y-3">
-        <div class="grid grid-cols-2 gap-4 text-xs">
+    <!-- Visible suspected local sources highlight strip -->
+    <div
+      v-if="targetAnalysis && targetModeActive && targetAnalysis.source_candidates.length && !showDetails"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/25 bg-warning/6 px-3.5 py-2.5 text-xs"
+    >
+      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <span class="inline-flex items-center gap-1.5 font-medium text-warning">
+          <AlertTriangle class="h-3.5 w-3.5 shrink-0 stroke-[1.75]" />
+          {{ t('发现 {count} 个疑似本地源头', { count: targetAnalysis.source_candidates.length }) }}
+        </span>
+        <span class="hidden text-muted-foreground sm:inline">{{ t('这些文件或任务可能在清理后把软件重新拉起来') }}</span>
+        <Badge v-for="(s, idx) in topSources" :key="idx" variant="warning">
+          {{ t(SOURCE_KIND_LABELS[s.kind] ?? s.kind) }}
+        </Badge>
+      </div>
+      <Button variant="ghost" size="sm" class="h-7 shrink-0 text-xs" @click="emit('update:showDetails', true)">
+        {{ t('查看全部源头') }}
+      </Button>
+    </div>
+
+    <!-- Visible target warnings -->
+    <div v-if="targetAnalysis && targetModeActive && targetAnalysis.notes.length" class="space-y-2">
+      <Alert v-for="(note, idx) in targetAnalysis.notes" :key="idx" variant="warning" class="py-2.5 text-xs">
+        <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 stroke-[1.6]" />
+        <span>{{ localizeTargetNote(note) }}</span>
+      </Alert>
+    </div>
+
+    <!-- Expandable technical profile & full source list -->
+    <div v-if="targetAnalysis && targetModeActive && showDetails" class="grid grid-cols-1 gap-4 border-t pt-4 lg:grid-cols-12">
+      <div class="space-y-3 lg:col-span-6">
+        <div class="grid grid-cols-2 gap-3 text-xs">
           <div class="space-y-1">
             <div class="text-muted-foreground">{{ t('发布者') }}</div>
             <div class="truncate font-medium text-foreground">{{ targetAnalysis.profile.company_name || t('未知发布者') }}</div>
@@ -197,30 +244,33 @@ const composition = computed(() => {
           </div>
           <div class="min-w-0 space-y-1">
             <div class="text-muted-foreground">{{ t('安装目录') }}</div>
-            <div class="truncate font-mono text-foreground" :title="targetAnalysis.profile.install_root || ''">
+            <div class="truncate font-mono text-foreground selectable" :title="targetAnalysis.profile.install_root || ''">
               {{ targetAnalysis.profile.install_root || '—' }}
             </div>
           </div>
           <div class="min-w-0 space-y-1">
             <div class="text-muted-foreground">{{ t('卸载注册表') }}</div>
-            <div class="truncate font-mono text-foreground" :title="targetAnalysis.profile.installed_registry_keys.join(' · ')">
+            <div class="truncate font-mono text-foreground selectable" :title="targetAnalysis.profile.installed_registry_keys.join(' · ')">
               {{ targetAnalysis.profile.installed_registry_keys.at(0) || t('未匹配') }}
             </div>
           </div>
         </div>
-        <Alert v-for="(note, idx) in targetAnalysis.notes" :key="idx" variant="warning">
-          <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
-          <span>{{ localizeTargetNote(note) }}</span>
-        </Alert>
-        <div class="flex flex-wrap gap-2 pt-1">
-          <Button v-if="!hasTargetImmPreview" size="sm" variant="outline" :disabled="busy" @click="emit('preview-target-immunize')">
-            <ShieldCheck class="h-3.5 w-3.5 stroke-[1.6]" />
-            {{ t('策略防护预览') }}
-          </Button>
+        <div v-if="targetAnalysis.profile.identity_evidence.length" class="space-y-1.5 text-xs">
+          <div class="font-medium text-muted-foreground">{{ t('识别依据') }}</div>
+          <ul class="list-disc space-y-0.5 pl-4 text-secondary-foreground">
+            <li v-for="(ev, idx) in targetAnalysis.profile.identity_evidence" :key="idx">{{ ev }}</li>
+          </ul>
+        </div>
+        <div v-if="targetAnalysis.alternatives.length" class="border-t pt-3">
+          <div class="text-xs font-semibold text-foreground">{{ t('其他候选（不会自动清理）') }}</div>
+          <div v-for="(alt, idx) in targetAnalysis.alternatives" :key="idx" class="mt-2 space-y-1 rounded-lg border bg-muted/35 p-3 text-xs">
+            <div class="font-medium text-foreground">{{ alt.label }}</div>
+            <div class="break-all text-muted-foreground">{{ alt.detail }}</div>
+          </div>
         </div>
       </div>
 
-      <div class="col-span-5 space-y-2">
+      <div class="space-y-2 lg:col-span-6">
         <div class="flex items-center justify-between">
           <div class="text-xs font-semibold text-foreground">{{ t('疑似本地源头') }}</div>
           <span class="font-mono text-xs text-muted-foreground tabular-nums">{{ t('{count} 项', { count: targetAnalysis.source_candidates.length }) }}</span>
@@ -228,7 +278,7 @@ const composition = computed(() => {
         <div v-if="!targetAnalysis.source_candidates.length" class="text-xs text-muted-foreground">
           {{ t('未发现明显的本地源头或重建机制候选。') }}
         </div>
-        <div class="max-h-56 space-y-2 overflow-y-auto pr-1">
+        <div class="max-h-60 space-y-2 overflow-y-auto pr-1">
           <div v-for="(s, idx) in targetAnalysis.source_candidates" :key="idx" class="space-y-1 rounded-lg border bg-muted/35 p-3 text-xs">
             <div class="flex items-center justify-between gap-2">
               <span class="font-medium text-foreground">{{ t(SOURCE_KIND_LABELS[s.kind] ?? s.kind) }}</span>
@@ -238,13 +288,6 @@ const composition = computed(() => {
             </div>
             <div class="break-all font-mono text-secondary-foreground selectable">{{ s.target }}</div>
             <div class="text-muted-foreground">{{ localizeSourceReason(s.kind, s.target, s.reason) }}</div>
-          </div>
-        </div>
-        <div v-if="targetAnalysis.alternatives.length" class="border-t pt-3">
-          <div class="text-xs font-semibold text-foreground">{{ t('其他候选（不会自动清理）') }}</div>
-          <div v-for="(alt, idx) in targetAnalysis.alternatives" :key="idx" class="mt-2 space-y-1 rounded-lg border bg-muted/35 p-3 text-xs">
-            <div class="font-medium text-foreground">{{ alt.label }}</div>
-            <div class="break-all text-muted-foreground">{{ alt.detail }}</div>
           </div>
         </div>
       </div>

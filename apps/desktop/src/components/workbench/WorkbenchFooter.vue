@@ -39,20 +39,11 @@ const emit = defineEmits<{
       <div class="flex items-center gap-2">
         <Button
           v-if="hasPreview"
-          variant="outline"
-          :disabled="busy"
+          :disabled="busy || selectedCount === 0"
           @click="emit('open-preview')"
         >
-          {{ t('查看预览') }}
-        </Button>
-        <Button
-          v-if="hasPreview"
-          variant="destructive"
-          :disabled="busy || selectedCount === 0"
-          @click="emit('confirm')"
-        >
           <Trash2 class="h-4 w-4 stroke-[1.6]" />
-          {{ t('确认备份并清理 ({count})', { count: selectedCount }) }}
+          {{ t('核对并执行清理 ({count})', { count: selectedCount }) }}
         </Button>
         <Button
           v-else

@@ -11,7 +11,7 @@ import type {
   TargetProfile,
   VerifyReport,
 } from '@/types/uproot'
-import type { ConfirmDialogState, NavTab } from '@/types/view'
+import type { ConfirmDialogState, GuardSubTab, NavTab, WorkbenchSubView } from '@/types/view'
 
 const apiMocks = vi.hoisted(() => ({
   loadImmunizationState: vi.fn(),
@@ -165,7 +165,8 @@ describe('Composable and API accident guards', () => {
       status: ref<SystemStatus | null>(null),
       targetAnalysis: ref<TargetAnalysis | null>(null),
       targetModeActive: ref(false),
-      activeTab: ref<NavTab>('immunize'),
+      activeTab: ref<NavTab>('guard'),
+      guardSubTab: ref<GuardSubTab>('policy'),
       busy: ref(false),
       busyText: ref<string | null>(null),
       errorMsg,
@@ -216,7 +217,8 @@ describe('Composable and API accident guards', () => {
       status: ref<SystemStatus | null>(null),
       targetAnalysis: ref<TargetAnalysis | null>(null),
       targetModeActive: ref(false),
-      activeTab: ref<NavTab>('immunize'),
+      activeTab: ref<NavTab>('guard'),
+      guardSubTab: ref<GuardSubTab>('policy'),
       busy: ref(false),
       busyText: ref<string | null>(null),
       errorMsg,
@@ -268,8 +270,10 @@ describe('Composable and API accident guards', () => {
       runUninstallers: ref(true),
       createRestorePoint: ref(true),
       dryRunModalOpen: ref(false),
+      previewRefreshing: ref(false),
       showCleanupDetails: ref(false),
       activeTab: ref<NavTab>('scan'),
+      workbenchSubView: ref<WorkbenchSubView>('main'),
       busy: ref(false),
       busyText: ref<string | null>(null),
       errorMsg: ref<string | null>(null),
@@ -279,8 +283,9 @@ describe('Composable and API accident guards', () => {
       resetFindingFilters: () => {},
     })
 
-    // Without dry-run preview, cleanup confirmation must NOT open
-    actions.handleRequestCleanup()
+    // Without dry-run preview, cleanup must NOT execute
+    await actions.handleRequestCleanup()
+    expect(apiMocks.executeCleanupPlan).not.toHaveBeenCalled()
     expect(asked).toHaveLength(0)
 
     // Verify forwards target profile in target mode

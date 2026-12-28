@@ -3,26 +3,45 @@ import { Check, ChevronRight } from 'lucide-vue-next'
 
 defineProps<{
   title: string
+  subtitle?: string | null
   showStepper: boolean
-  steps: { n: number; label: string }[]
+  steps: { n: number; label: string; enabled: boolean }[]
   workflowStep: number
   verifyStepWarning: boolean
   toastMsg: string | null
+}>()
+
+const emit = defineEmits<{
+  'select-step': [step: number]
 }>()
 </script>
 
 <template>
   <header class="flex h-14 shrink-0 items-center justify-between gap-4 border-b bg-card px-6">
-    <div class="flex min-w-0 items-center gap-5">
-      <h1 class="shrink-0 text-base font-semibold text-foreground">
-        {{ title }}
-      </h1>
-      <div
+    <div class="flex min-w-0 items-center gap-4">
+      <div class="flex min-w-0 items-baseline gap-2.5">
+        <h1 class="shrink-0 text-base font-semibold text-foreground">
+          {{ title }}
+        </h1>
+        <span v-if="subtitle" class="hidden truncate text-xs text-muted-foreground lg:inline">
+          {{ subtitle }}
+        </span>
+      </div>
+      <nav
         v-if="showStepper"
-        class="hidden items-center gap-2 text-xs md:flex"
+        class="hidden items-center gap-1 text-xs md:flex"
+        aria-label="Workflow steps"
       >
         <template v-for="(step, idx) in steps" :key="step.n">
-          <div class="flex items-center gap-2">
+          <button
+            type="button"
+            :disabled="!step.enabled"
+            @click="emit('select-step', step.n)"
+            :class="[
+              'flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              step.enabled ? 'cursor-pointer hover:bg-accent' : 'cursor-default opacity-60',
+            ]"
+          >
             <span
               class="flex h-5 w-5 items-center justify-center rounded-full font-mono text-xs font-medium tabular-nums transition-colors"
               :class="
@@ -50,10 +69,10 @@ defineProps<{
                       : 'text-muted-foreground'
               "
             >{{ step.label }}</span>
-          </div>
-          <ChevronRight v-if="idx < steps.length - 1" class="h-3.5 w-3.5 stroke-[1.5] text-muted-foreground" />
+          </button>
+          <ChevronRight v-if="idx < steps.length - 1" class="h-3.5 w-3.5 shrink-0 stroke-[1.5] text-muted-foreground" />
         </template>
-      </div>
+      </nav>
     </div>
     <div class="flex shrink-0 items-center gap-2">
       <Transition name="badge-pop">
