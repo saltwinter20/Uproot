@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { Check } from 'lucide-vue-next'
+import { Motion } from 'motion-v'
 import { CheckboxIndicator, CheckboxRoot } from 'reka-ui'
 import { type HTMLAttributes } from 'vue'
+import { MOTION_SPRING_SNAPPY } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 const props = defineProps<{
@@ -28,7 +30,14 @@ const emit = defineEmits<{
     "
   >
     <CheckboxIndicator class="flex items-center justify-center text-current">
-      <Check class="h-3 w-3 stroke-[2.25]" />
+      <Motion
+        :initial="{ scale: 0.5, opacity: 0 }"
+        :animate="{ scale: 1, opacity: 1 }"
+        :transition="MOTION_SPRING_SNAPPY"
+        class="flex items-center justify-center"
+      >
+        <Check class="h-3 w-3 stroke-[2.5]" />
+      </Motion>
     </CheckboxIndicator>
   </CheckboxRoot>
 </template>
