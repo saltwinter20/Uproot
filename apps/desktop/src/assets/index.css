@@ -38,7 +38,6 @@
 
 :root {
   --radius: 0.5rem;
-  --ease-unslop: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Ink-tinted cool paper light ramp */
   --sidebar: #ffffff;
@@ -59,13 +58,13 @@
   --secondary: #eef1f5;
   --secondary-foreground: #1f2937;
   --muted: #eef1f5;
-  --muted-foreground: #616b7c;
+  --muted-foreground: #5b6577;
   --accent: #edf1f7;
   --accent-foreground: #111827;
 
-  /* Toned semantic hues */
+  /* Toned semantic hues (WCAG-checked against light card/tinted surfaces) */
   --success: #15805d;
-  --warning: #b45309;
+  --warning: #a14a08;
   --info: #1d4ed8;
   --destructive: #c9372c;
   --destructive-foreground: #ffffff;
@@ -89,7 +88,7 @@
   /* Brand cobalt accent for selection rail, focus, and live markers */
   --brand: #5b92fa;
   --brand-foreground: #0b0f17;
-  --brand-soft: rgba(91, 146, 250, 0.12);
+  --brand-soft: rgba(91, 146, 250, 0.13);
 
   /* Calm off-white primary button on dark per instrument ergonomics */
   --primary: #edf0f5;
@@ -97,21 +96,21 @@
   --secondary: #222732;
   --secondary-foreground: #edf0f5;
   --muted: #1e232d;
-  --muted-foreground: #8f98ab;
+  --muted-foreground: #96a0b3;
   --accent: #222833;
   --accent-foreground: #edf0f5;
 
   /* Toned semantic hues */
   --success: #45be8e;
-  --warning: #dfa04a;
+  --warning: #e5a852;
   --info: #6fa0fb;
-  --destructive: #e55f56;
+  --destructive: #ef6b62;
   --destructive-foreground: #ffffff;
 
   /* Hairlines */
-  --border: rgba(237, 240, 245, 0.08);
-  --input: rgba(237, 240, 245, 0.13);
-  --ring: rgba(91, 146, 250, 0.42);
+  --border: rgba(237, 240, 245, 0.085);
+  --input: rgba(237, 240, 245, 0.14);
+  --ring: rgba(91, 146, 250, 0.45);
 }
 
 * {
@@ -125,6 +124,7 @@ body {
   line-break: strict;
   user-select: none;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
 }
 
 code, pre, .font-mono {
@@ -143,177 +143,28 @@ code, pre, .font-mono {
   font-variant-numeric: tabular-nums;
 }
 
-/* Signature detail: subtle inset highlight on dark raised surfaces */
+/* Signature detail: subtle top highlight on dark raised surfaces */
 .dark .surface-raised {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-/* Custom hairline scrollbar */
+/* Subtle fallback hairline scrollbar for native scroll containers */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: rgba(128, 138, 156, 0.28);
-  border-radius: 4px;
+  border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 138, 156, 0.45);
+  background: rgba(128, 138, 156, 0.46);
 }
 
-/* ---------------------------------------------------------------------------
- * Motion system — single calm curve, transform & opacity only
- * ------------------------------------------------------------------------- */
-
-/* Page / tab switch */
-.page-fade-enter-active {
-  transition: opacity 220ms var(--ease-unslop), transform 260ms var(--ease-unslop);
-}
-.page-fade-leave-active {
-  transition: opacity 110ms var(--ease-unslop), transform 110ms var(--ease-unslop);
-}
-.page-fade-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-.page-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
-/* Cards & inline banners */
-.card-reveal-enter-active {
-  transition: opacity 220ms var(--ease-unslop), transform 260ms var(--ease-unslop);
-}
-.card-reveal-leave-active {
-  transition: opacity 140ms var(--ease-unslop), transform 140ms var(--ease-unslop);
-}
-.card-reveal-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-.card-reveal-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
-/* Modals (backdrop fade + inner panel lift) */
-.modal-fade-enter-active,
-.modal-fade-leave-active {
-  transition: opacity 180ms var(--ease-unslop);
-}
-.modal-fade-enter-active .modal-panel,
-.modal-fade-leave-active .modal-panel {
-  transition: opacity 200ms var(--ease-unslop), transform 220ms var(--ease-unslop);
-}
-.modal-fade-enter-from,
-.modal-fade-leave-to {
-  opacity: 0;
-}
-.modal-fade-enter-from .modal-panel {
-  opacity: 0;
-  transform: translateY(8px) scale(0.985);
-}
-.modal-fade-leave-to .modal-panel {
-  opacity: 0;
-  transform: translateY(4px) scale(0.99);
-}
-
-/* Docked bottom action bar */
-.bar-slide-enter-active {
-  transition: opacity 200ms var(--ease-unslop), transform 240ms var(--ease-unslop);
-}
-.bar-slide-leave-active {
-  transition: opacity 140ms var(--ease-unslop), transform 140ms var(--ease-unslop);
-}
-.bar-slide-enter-from,
-.bar-slide-leave-to {
-  opacity: 0;
-  transform: translateY(100%);
-}
-
-/* Floating error toast */
-.toast-slide-enter-active {
-  transition: opacity 200ms var(--ease-unslop), transform 240ms var(--ease-unslop);
-}
-.toast-slide-leave-active {
-  transition: opacity 140ms var(--ease-unslop), transform 140ms var(--ease-unslop);
-}
-.toast-slide-enter-from,
-.toast-slide-leave-to {
-  opacity: 0;
-  transform: translateX(12px);
-}
-
-/* Header toast badge */
-.badge-pop-enter-active {
-  transition: opacity 180ms var(--ease-unslop), transform 200ms var(--ease-unslop);
-}
-.badge-pop-leave-active {
-  transition: opacity 130ms var(--ease-unslop), transform 130ms var(--ease-unslop);
-}
-.badge-pop-enter-from {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-.badge-pop-leave-to {
-  opacity: 0;
-  transform: translateY(-2px);
-}
-
-/* Options popover */
-.popover-pop-enter-active {
-  transition: opacity 160ms var(--ease-unslop), transform 180ms var(--ease-unslop);
-  transform-origin: top right;
-}
-.popover-pop-leave-active {
-  transition: opacity 110ms var(--ease-unslop), transform 110ms var(--ease-unslop);
-  transform-origin: top right;
-}
-.popover-pop-enter-from,
-.popover-pop-leave-to {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.98);
-}
-
-/* Smooth CSS accordion (groups, expandable details) */
-.accordion {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition: grid-template-rows 220ms var(--ease-unslop), opacity 180ms var(--ease-unslop);
-}
-.accordion[data-open="true"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-.accordion > .accordion-inner {
-  overflow: hidden;
-}
-
-/* Step checkmark settle */
-@keyframes step-settle {
-  0% {
-    transform: scale(0.85);
-    opacity: 0.6;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-.step-dot-done {
-  animation: step-settle 200ms var(--ease-unslop);
-}
-
-/* Subtle modal backdrop blur */
-.modal-backdrop {
-  backdrop-filter: blur(3px);
-}
-
+/* Fallback reduced-motion guard complementing <MotionConfig reduced-motion="user"> */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
