@@ -15,10 +15,11 @@
 
 ### What's new in {{TAG}}
 
-- **Desktop UI overhaul (unslop)** — switched light/dark themes to an Ink-Graphite neutral ramp anchored by the brand cobalt accent (`#2563eb` / `#5b92fa`) derived from `favicon.png`, unified CJK typography (`line-break: strict`, `text-balance`, `tabular-nums`, `JetBrains Mono` pairing), 4px spacing grid, aligned `h-14` header/sidebar datum, explicit non-bouncy motion curve, and consistent nested radii across all panels, views, and modals.
-- **Stronger workbench signals & cleaner chrome** — added a four-step pipeline strip on the entry screen, a finding-composition bar and confidence meter in the target summary card, a distinct active finding row rail with right-aligned artifact kind labels, an evidence score bar in the inspector, structured hairline metrics on rule packs, side-by-side `EN`/theme controls, and removed the active left border from the main sidebar navigation.
-- **TypeScript & Vite IDE fixes** — added ambient `src/vite-env.d.ts` (`*.vue`), enabled `"types": ["vite/client", "node"]` in `tsconfig.json` (fixing `TS2307` on `./App.vue` and `./assets/index.css`), removed deprecated `baseUrl`, and included `vite.config.ts` / `vitest.config.ts`.
-- Includes all `v0.4.2` / `v0.4.1` / `v0.4.0` improvements: strict Rust `unsafe_code = "forbid"` & clippy gates, strict frontend TypeScript & ESLint anti-bypass checks, regression test suites, Dry-Run review modal, UAC-elevated policy protection, and bilingual UI.
+- **Streamlined 4-tab information architecture & instant entry** — consolidated desktop navigation from 6 flat tabs down to 4 (`Cleanup` / `Guard & Watch` / `Backups` / `Rules & Advanced`). `Post-reboot Verify` and `Safe Mode` now live contextually inside the cleanup workflow with clear sidebar/header reminders when armed or pending. Extracted a reusable `TargetCandidatePanel` embedded right on the first screen so users can pick desktop shortcuts, installed apps, or running processes immediately (with warning surfacing and Public Desktop badges).
+- **Safer, unified Dry-Run review & honest states** — eliminated stacked confirmation modals by unifying option toggles (in-place preview refresh), phase breakdown, per-item planned action descriptions, and final execution inside `DryRunModal`. Added honest `custom` strength reporting, low-confidence skip counts, accurate `safeboot` armed detection, and structured `RestoreResult` (`restored_count` / `used_uac_worker`) instead of hardcoded restore counts. Added `Escape`-to-close, backdrop dismiss, `aria-label`, and focus restoration via `useModalA11y` across all modals, plus an elapsed-time busy indicator.
+- **New Backups, Live Watch, Admin Relaunch & Rule Details** — added Tauri commands `list_backups` (newest-first, corrupt-manifest tolerant), `monitor_live_events` (5–120s bounded, `spawn_blocking`) and `collect_forensic_events` with optional target-profile classification, and Windows `relaunch_as_admin` (`RunAs`). Expanded `RulePackSummary` to surface product names, services, drivers, task/shortcut patterns, and false-positive exclusions directly in `RulesView` alongside an embedded Safe Mode shortcut.
+- **Refactors, lockfile & regression tests** — extracted `useWorkbenchSelection` and `WorkbenchMainView` to stay within the 400-line ESLint gate, tracked `apps/desktop/src-tauri/Cargo.lock` for reproducible desktop builds, added Rust unit tests in `src-tauri`, and added `ux-overhaul-accidents.test.ts` covering strength honesty, Dry-Run phases, verify stats, restore messages, target-profile watch toggles, and English i18n completeness.
+- Includes all `v0.4.3` / `v0.4.2` / `v0.4.1` / `v0.4.0` improvements: Graphite-Ink / cobalt UI overhaul, strict Rust `unsafe_code = "forbid"` & clippy gates, strict frontend TypeScript & ESLint anti-bypass checks, and bilingual UI.
 
 ### Highlights
 
@@ -42,10 +43,11 @@
 
 ### {{TAG}} 更新要点
 
-- **桌面端界面全面精修（unslop）**：引入浅色冷纸 / 深色 Graphite-Ink 中性色阶与提取自 `favicon.png` 的钴蓝品牌主色（`#2563eb` / `#5b92fa`），完善 CJK 排版（`line-break: strict`、`text-balance`、`tabular-nums` 与等宽字体搭档），统一 4px 网格、`h-14` 顶栏/侧边栏水平基线、嵌套圆角与单曲线克制动效。
-- **更清晰的工作台信息层级**：入口页新增四步流程导览条；目标摘要卡片新增常规可删 / 安全模式 / 受保护比例条与置信度指示器；发现列表右对齐类型列并强化选中行钴蓝左轨；证据检查器新增证据总分进度条；规则包页改为结构化指标栏；侧边栏底部语言与主题按钮改为并排精简布局，并移除左侧主导航栏激活态的左侧边线。
-- **TypeScript / Vite 工程类型修复**：补充 `src/vite-env.d.ts` 声明 `*.vue`，在 `tsconfig.json` 中启用 `"types": ["vite/client", "node"]`（解决 `main.ts` 对 `./App.vue` 与 `./assets/index.css` 的 `TS2307` 报错），移除已弃用的 `baseUrl`，并纳入 `vite.config.ts` / `vitest.config.ts`。
-- 包含 `v0.4.2` / `v0.4.1` / `v0.4.0` 全部安全与工程能力：Rust `unsafe_code = "forbid"` 与 clippy 防绕过门禁、前端严格 TypeScript / ESLint 检查、回归测试集、Dry-Run 预览弹窗、UAC 策略防护与中英双语界面。
+- **四栏信息架构收敛与首屏直选本机目标**：桌面端导航由 6 个平级页收敛为 4 个（`清理` / `防复活与监测` / `备份与恢复` / `规则与高级`），`重启复检` 与 `安全模式` 调整为清理流程内上下文子视图，并在已武装或待复检时于侧栏/顶栏提醒；抽离可复用 `TargetCandidatePanel` 直接内嵌到首屏，打开即可点选桌面快捷方式、已安装程序或运行中进程，并透出警告与公共桌面标记。
+- **合并 Dry-Run 确认弹窗、无障碍与诚实状态反馈**：移除双层叠加确认弹窗，在 `DryRunModal` 内一站式完成选项切换（原地刷新预览）、分阶段摘要、逐项动作说明与执行清理；新增 `custom` 自定义强度与低置信跳过计数、准确 `safeboot` 状态判定、结构化 `RestoreResult`（不再在 UAC 子进程场景硬编码返回 `1`）；通过 `useModalA11y` 为全部弹窗补齐 `Esc` 关闭、点遮罩关闭、`aria-label` 与焦点恢复，并增加操作耗时计时器。
+- **新增备份管理、实时监测、管理员重启与规则详情**：Tauri 后端新增 `list_backups`（倒序并跳过损坏清单）、`monitor_live_events`（5–120s 限幅、`spawn_blocking`）、支持目标画像归类的 `collect_forensic_events` / 实时监测，以及 Windows `relaunch_as_admin`（`RunAs`）；`RulePackSummary` 与 `RulesView` 完整透出产品、服务、驱动、任务/快捷方式模式及防误报排除项，并内嵌安全模式入口。
+- **组件拆分、依赖锁定与事故回归测试**：拆分 `useWorkbenchSelection` 与 `WorkbenchMainView` 以遵守 ESLint 400 行规范；提交 `apps/desktop/src-tauri/Cargo.lock` 锁定桌面端依赖；新增 Rust 单元测试与前端 `ux-overhaul-accidents.test.ts`（覆盖强度诚实度、Dry-Run 阶段、复检统计、恢复提示、目标匹配开关及英文词条无残留中文校验）。
+- 包含 `v0.4.3` / `v0.4.2` / `v0.4.1` / `v0.4.0` 全部界面与工程能力：Graphite-Ink / 钴蓝主题精修、Rust `unsafe_code = "forbid"` 与 clippy 防绕过门禁、前端严格 TypeScript / ESLint 检查与中英双语界面。
 
 ### 核心能力
 
