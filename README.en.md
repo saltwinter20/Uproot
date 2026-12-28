@@ -48,9 +48,9 @@
 |---|---|---|
 | Core engine | `crates/uproot-core` | Rule loading, 7-layer scanning, cleanup planning and hash verification, backup execution, re-verification, Safe Mode orchestration, policy protection, change tracing |
 | Headless CLI | `crates/uproot-cli` | Zero-WebView2 single-file CLI; usable standalone and as the Safe Mode / UAC elevation worker |
-| Desktop GUI | `apps/desktop` | Tauri 2 + Vue 3 + TypeScript + Vite + Tailwind CSS + shadcn-vue |
+| Desktop GUI | `apps/desktop` | Tauri 2 + Vue 3 + TypeScript + Vite + Tailwind CSS v4 + reka-ui + motion-v |
 
-**Stack**: Rust 1.85+ · Cargo Workspace · Tauri 2 · Vue 3 · TypeScript · Vite · Tailwind CSS v4 · shadcn-vue
+**Stack**: Rust 1.85+ · Cargo Workspace · Tauri 2 · Vue 3 · TypeScript · Vite · Tailwind CSS v4 · reka-ui · motion-v · Vitest · ESLint · lefthook
 
 ## Key Features
 
@@ -74,12 +74,14 @@ uproot/
 │   ├── uproot-core/                  # Core engine (rules/scan/plan/execute/verify/Safe Mode/policy/tracing)
 │   └── uproot-cli/                   # Single-file CLI (Safe Mode executor & UAC elevation worker)
 ├── apps/
-│   └── desktop/                      # Tauri 2 + Vue 3 + TS + Vite + Tailwind v4 + shadcn-vue
-│       ├── src/                      # Vue UI and shadcn-vue components
-│       └── src-tauri/                # Thin IPC shell calling uproot-core and sidecar uproot-cli
+│   └── desktop/                      # Tauri 2 + Vue 3 + TS + Vite + Tailwind v4 + reka-ui + motion-v
+│       ├── src/                      # Vue UI, reka-ui primitives, and motion tokens
+│       └── src-tauri/                # Thin IPC shell calling uproot-core & sidecar uproot-cli (own Cargo.lock)
 ├── rules/qihoo-360.toml              # Built-in 360 series rule pack
 ├── docs/windows-test-matrix.md       # Windows 10/11 VM end-to-end acceptance matrix
 ├── scripts/simulate-360-test.ps1     # Benign Windows VM mock sample script
+├── clippy.toml / rustfmt.toml        # Rust formatting & anti-bypass lint configuration
+├── lefthook.yml                      # pre-commit gate (frontend & Rust types, lints, fmt, tests)
 └── .github/workflows/release-windows.yml  # Build CLI + NSIS installer and publish Release automatically
 ```
 
@@ -197,51 +199,61 @@ Run `uproot-cli.exe` (or `uproot-cli.exe console`, alias `tui`) to enter the per
 
 ## Desktop GUI
 
-The desktop app is built around a unified **Cleanup Workbench** and supports **Simplified Chinese / English** switching (persisted; the window title follows the selected language):
+The desktop app follows a **minimal primary flow with progressive disclosure for audit & policy details**. Sidebar navigation is consolidated into 4 entries, with a centered 4-step workflow stepper in the header (**`1 Pick app › 2 Review › 3 Clean › 4 Verify`**):
 
-- **Cleanup Workbench**: merges target analysis and rule-pack scanning with a four-step workflow bar (`Select target / Scan → Select items → Preview & Clean → Verify & Harden`), per-item selection, Conservative / Standard / Thorough presets in target mode, a confirmation modal before real cleanup, and a post-cleanup action bar.
-- **Target analysis**: drag desktop shortcuts / `.url` / `.exe` / folders into the drop zone (Tauri native drag-drop provides full paths), or paste a path; shows target identity, likely local sources, other candidates, and target policy protection preview/apply.
-- **Post-reboot verification**: compares the previous cleanup report with a live scan; target mode automatically reuses the target profile.
-- **Safe Mode**: generates one-shot Safe Mode stage tasks with recovery safeguards.
-- **Policy protection**: AppLocker / WDAC XML preview, apply, and one-click rollback.
-- **Change forensics**: log search and live monitoring of desktop shortcut creation.
-- **Session restore**: target analysis, scan report, cleanup plan, cleanup report and verification report are persisted and restored on startup.
-- **Progress & feedback**: persistent busy indicator and inline result panels instead of relying on transient toasts.
-- **Bilingual UI**: switch between Simplified Chinese and English from the sidebar; the CLI supports `--lang auto|zh|en` and the interactive console supports `l` to toggle language live.
-- Browser preview mode uses built-in mock data and includes a one-click "Use demo: RogueBox rogueware" demo.
+- **Uninstall** (workbench + contextual Verify / Safe Mode sub-views):
+  1. **Pick app**: a minimal entry screen with a single search/drop bar (Tauri native drag-drop provides full paths) and a unified monogram list of apps found on the PC; a compact popover filters between all apps, desktop shortcuts, installed programs, and running processes, alongside a one-click read-only rule-pack scan.
+  2. **Review**: groups leftovers in plain language alongside a calm right-hand summary card (`Conservative / Standard / Thorough` strength toggle and selection counts). Technical paths, raw fields, and evidence chains stay collapsed until opened in the slide-over `EvidenceDrawer`.
+  3. **Clean**: a unified Dry-Run preview and confirmation dialog (no stacked second modal). Toggling uninstaller / restore-point options refreshes the preview in place, showing phase breakdowns and per-item planned actions with a live elapsed timer during execution.
+  4. **Verify**: completion cards always keep a visible **Verify now** action even when locked/failed items remain. Locked items link to the contextual Safe Mode sub-view, which syncs `safeboot` status immediately to the sidebar and header.
+- **Block Revival**: combines **Policy Protection** (AppLocker / WDAC / certificate blacklist XML preview, apply, and rollback, Audit by default) with **Forensics & Live Watch** (event-log search and 30/60/120-second real-time monitoring with optional target-profile classification).
+- **Restore backup**: dedicated backup manifest view sorted newest-first (skipping corrupt manifests), with confirmation dialogs and honest restore-count reporting for direct vs. elevated restores.
+- **Rules**: expandable details for each rule pack's products, services, drivers, task/shortcut patterns, and false-positive exclusions, plus a direct scan button and embedded Safe Mode access.
+- **UI primitives, accessibility & motion**: built with `reka-ui` (`Dialog`, `AlertDialog`, `Select`, `SegmentedTabs`, `Collapsible`, `Switch`, `Progress`, `ScrollArea`, `Tooltip`) and `motion-v` motion tokens respecting `prefers-reduced-motion`, with WCAG-tuned light and dark themes.
+- **Elevation, session restore & bilingual UI**: Windows supports one-click relaunch as administrator (`RunAs`). Saved target analysis, scan, plan, cleanup, and verification reports restore on startup with a direct **Verify now** button in the banner. Switch between **简体中文 / English** in the sidebar (CLI supports `--lang auto|zh|en`; console toggles with `l`).
+- Browser preview mode uses built-in mock data with `localStorage` persistence and a one-click demo; the native Tauri app supports drag-and-drop directly from File Explorer.
 
 ## Local Development & Build
 
 > Requirements: Rust **1.85+** (`rust-version` in `Cargo.toml`; `uuid` is pinned to 1.17 for Rust 1.85 compatibility), Node 22+, pnpm 11+.
 
 ```bash
-# 1. Run core engine tests
+# 1. Run Rust formatting, strict clippy, and workspace tests
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# 2. Cross-compile the Windows single-file CLI
+# 2. Check and test the Tauri backend (override externalBin if no sidecar binary is staged)
+TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
+TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
+
+# 3. Cross-compile the Windows single-file CLI
 cargo build --release -p uproot-cli --target x86_64-pc-windows-gnu
 # Output: target/x86_64-pc-windows-gnu/release/uproot-cli.exe
 
-# 3. Build / preview the Vue 3 desktop frontend
+# 4. Check, build, or preview the Vue 3 desktop frontend
 cd apps/desktop
 pnpm install
+pnpm check       # vue-tsc type check + lint/bypass guards + Vitest accident tests
 pnpm build       # vue-tsc type check + Vite production build
 pnpm dev         # Browser preview mode (built-in mock data by default)
 ```
+
+> `lefthook.yml` enforces all of the frontend and Rust checks above as a `pre-commit` gate.
 
 ### Release Process
 
 Push a `v*` tag or trigger `.github/workflows/release-windows.yml` manually. GitHub Actions runs on `windows-latest` to:
 
 1. Build `uproot-cli.exe` and place it in the Tauri sidecar directory;
-2. Run `cargo test --workspace`;
-3. Build the Tauri 2 NSIS installer;
+2. Run Rust `fmt`, `clippy`, and workspace / Tauri tests;
+3. Run `pnpm check` / `pnpm build` and build the Tauri 2 NSIS installer;
 4. Generate `SHA256SUMS.txt`;
 5. Create a GitHub Release automatically when a tag is pushed.
 
 ```bash
-git tag v0.4.1
-git push origin v0.4.1
+git tag -a v0.6.0 -m "Uproot v0.6.0"
+git push origin v0.6.0
 ```
 
 ## Windows VM Testing

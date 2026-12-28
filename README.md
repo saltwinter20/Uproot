@@ -48,9 +48,9 @@
 |---|---|---|
 | 核心引擎 | `crates/uproot-core` | 规则加载、7 层扫描、清理计划与哈希校验、备份执行、复检、安全模式编排、策略防护、变更溯源 |
 | 无头 CLI | `crates/uproot-cli` | 零 WebView2 依赖的单文件 CLI，可独立运行，也作为安全模式与 UAC 提权 worker |
-| 桌面 GUI | `apps/desktop` | Tauri 2 + Vue 3 + TypeScript + Vite + Tailwind CSS + shadcn-vue |
+| 桌面 GUI | `apps/desktop` | Tauri 2 + Vue 3 + TypeScript + Vite + Tailwind CSS v4 + reka-ui + motion-v |
 
-**技术栈**：Rust 1.85+ · Cargo Workspace · Tauri 2 · Vue 3 · TypeScript · Vite · Tailwind CSS v4 · shadcn-vue
+**技术栈**：Rust 1.85+ · Cargo Workspace · Tauri 2 · Vue 3 · TypeScript · Vite · Tailwind CSS v4 · reka-ui · motion-v · Vitest · ESLint · lefthook
 
 ## 核心能力
 
@@ -74,12 +74,14 @@ uproot/
 │   ├── uproot-core/                  # 核心引擎（规则/扫描/计划/执行/复检/安全模式/策略防护/溯源）
 │   └── uproot-cli/                   # 纯单文件 CLI（安全模式执行 & 提权 worker）
 ├── apps/
-│   └── desktop/                      # Tauri 2 + Vue 3 + TS + Vite + Tailwind v4 + shadcn-vue
-│       ├── src/                      # Vue 界面与 shadcn-vue 组件
-│       └── src-tauri/                # 薄壳 IPC，调用 uproot-core 并引用 uproot-cli sidecar
+│   └── desktop/                      # Tauri 2 + Vue 3 + TS + Vite + Tailwind v4 + reka-ui + motion-v
+│       ├── src/                      # Vue 界面、reka-ui 原语封装与动效令牌
+│       └── src-tauri/                # 薄壳 IPC，调用 uproot-core 并引用 uproot-cli sidecar（含独立 Cargo.lock）
 ├── rules/qihoo-360.toml              # 首发 360 系列规则包
 ├── docs/windows-test-matrix.md       # Windows 10/11 虚拟机端到端验收矩阵
 ├── scripts/simulate-360-test.ps1     # 无害 Windows VM 模拟样本脚本
+├── clippy.toml / rustfmt.toml        # Rust 代码规范与防绕过 lint 配置
+├── lefthook.yml                      # pre-commit 门禁（前端/Rust 类型、lint、格式与事故测试）
 └── .github/workflows/release-windows.yml  # 自动构建 CLI + NSIS 安装包并发布 Release
 ```
 
@@ -197,56 +199,61 @@ uproot/
 
 ## 图形界面
 
-桌面端以统一的「清理工作台」为核心，左侧导航精简为 6 个页面：
+桌面端以 **「主路径极简 + 配置与审计专业」** 为设计原则，左侧导航收敛为 4 个主入口，顶部居中常驻四步进度条（**`1 选软件 › 2 看清单 › 3 备份清理 › 4 复检`**）：
 
-- **清理工作台**：将“目标分析”与“规则包扫描”合并为一个工作台，顶部用四步流程条提示进度：
-  1. 选择目标 / 扫描：支持拖入快捷方式、`.url`、`.exe`、文件夹或粘贴路径（Tauri 原生拖拽事件读取完整路径），也可切换到内置规则包只读扫描
-  2. 选择清理项：统一的可勾选发现列表 + 右侧证据链面板；目标模式下提供保守 / 标准 / 彻底快捷预设，仍可逐项调整
-  3. 预览与清理：下一步生成方案并 Dry-Run 预览，确认真实清理前弹出模态确认框，展示项数、备份清单、原卸载器与还原点选项
-  4. 复检与防恢复：清理完成后展示分组结果与动作条（立即复检、安全模式编排、复活监测 / 溯源、生成策略防护、恢复备份、开始新任务）
-  - 目标识别卡片、疑似本地源头、同发布者候选与目标策略防护预览集中在工作台内，不需要跨页跳转
-  - 顶部右侧按钮按上下文显示「重新分析」或「重新扫描」，会先确认是否丢弃当前方案
-- **重启复检**：对比上次清理报告与实时扫描，区分已清除 / 仍然存在 / 新出现 / 受保护保留；目标模式会自动使用目标画像复检
-- **安全模式**：生成一次性安全模式阶段任务与恢复保障
-- **策略防护**：AppLocker / WDAC XML 预览、应用与一键回滚
-- **变更溯源**：日志检索与实时监听桌面快捷方式创建
-- **会话恢复**：桌面端将目标分析、扫描报告、清理计划、清理报告、复检报告保存到数据目录，启动时自动恢复（与 CLI 控制台一致），重启电脑后可直接继续复检、安全模式或策略防护
-- **进度与反馈**：耗时操作显示持久进度条，操作结果保留在页面内而非只依赖短暂 toast
-- **双语言界面**：侧边栏可在简体中文 / English 间切换并持久化选择；窗口标题同步切换。CLI 支持 `--lang auto|zh|en`，交互控制台按 `l` 实时切换并保存偏好
-- 浏览器预览模式使用内置模拟数据与 localStorage 会话持久化，提供“使用示例：RogueBox 流氓软件”一键演示；真实 Tauri 客户端支持资源管理器拖拽文件
+- **卸载清理**（工作台 + 上下文复检/安全模式子视图）：
+  1. **选软件**：极简首页提供单一搜索/拖入栏（Tauri 原生拖拽读取完整路径）和带字母徽标的合并本机软件列表，轻量弹出菜单支持按全部软件 / 桌面快捷方式 / 已安装程序 / 运行中进程筛选；也可一键只读扫描内置规则包。
+  2. **看清单**：默认按白话分组展示残留项，右侧为冷静总结卡（含保守 / 标准 / 彻底档位切换与推荐勾选统计）；技术路径、原始字段与证据链默认收起，点击按需滑出证据抽屉（`EvidenceDrawer`）。
+  3. **备份清理**：统一的 Dry-Run 预览与执行确认弹窗（无双层叠加确认），切换原卸载器 / 还原点选项时原地刷新预览，并展示分阶段摘要与逐项拟执行动作；执行耗时实时计时。
+  4. **复检**：清理完成后固定保留「立即复检」入口（即使存在需安全模式处理的锁定项或失败项）；遇到锁定项可一键进入上下文「安全模式」子视图，写入/取消 `safeboot` 后即时同步侧栏与顶栏状态提示。
+- **防止复活**：聚合「拦住它别启动」（AppLocker / WDAC / 证书黑名单 XML 预览、应用与一键回滚，默认 Audit）与「查查是谁装的」（事件日志溯源与 30/60/120 秒实时监测，支持按目标画像归类可疑事件）。
+- **恢复备份**：独立备份清单页，按时间倒序展示并容错跳过损坏清单；恢复前二次确认，按实际结果区分精确恢复项数与提权异步恢复。
+- **高级规则**：可展开查看各规则包的产品、服务、驱动、任务/快捷方式模式及防误报排除项，支持直接发起规则包扫描并内嵌安全模式入口。
+- **组件化、无障碍与动效**：基于 `reka-ui`（弹窗、确认框、下拉框、分段 Tab、折叠面板、开关、进度条、滚动区与 Tooltip）与 `motion-v` 统一动效令牌；全局遵循系统 `prefers-reduced-motion` 设置，浅/深色主题通过对比度校调。
+- **权限、会话恢复与双语言**：Windows 端支持一键以管理员身份重启（`RunAs`）；启动时自动恢复上次目标分析 / 扫描 / 清理 / 复检报告，顶部提示条提供直达「立即复检」入口；侧边栏支持 **简体中文 / English** 实时切换并持久化（CLI 对应 `--lang auto|zh|en`，控制台按 `l` 切换）。
+- 浏览器预览模式内置模拟数据与 `localStorage` 会话持久化，并提供一键示例演示；真实 Tauri 客户端支持资源管理器原生拖放文件。
 
 ## 本地开发与构建
 
 > 环境要求：Rust **1.85+**（`Cargo.toml` 的 `rust-version`；`uuid` 已锁定在 1.17 以兼容 1.85 工具链）、Node 22+、pnpm 11+。
 
 ```bash
-# 1. 运行核心引擎测试
+# 1. 运行核心引擎测试、格式与严格 clippy 检查
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# 2. 交叉编译 Windows 单文件 CLI
+# 2. 检查与测试 Tauri 桌面后端（无 sidecar 二进制时可临时置空 externalBin）
+TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
+TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
+
+# 3. 交叉编译 Windows 单文件 CLI
 cargo build --release -p uproot-cli --target x86_64-pc-windows-gnu
 # 产物: target/x86_64-pc-windows-gnu/release/uproot-cli.exe
 
-# 3. 构建 / 预览 Vue 3 桌面前端
+# 4. 校验 / 构建 / 预览 Vue 3 桌面前端
 cd apps/desktop
 pnpm install
+pnpm check       # vue-tsc 类型检查 + 禁绕过注释/ESLint 规范 + Vitest 事故测试
 pnpm build       # vue-tsc 类型检查 + Vite 生产打包
 pnpm dev         # 浏览器预览模式（自动使用内置模拟数据）
 ```
+
+> 仓库已配置 `lefthook.yml` `pre-commit` 门禁，本地提交时会自动执行上述前后端类型、lint、格式与回归测试。
 
 ### 发布流程
 
 推送 `v*` 标签或手动触发 `.github/workflows/release-windows.yml`，GitHub Actions 会在 `windows-latest` Runner 上自动：
 
 1. 编译 `uproot-cli.exe` 并放置到 Tauri sidecar 目录；
-2. 运行 `cargo test --workspace`；
-3. 打包 Tauri 2 NSIS 安装包；
+2. 运行 Rust `fmt`、`clippy` 与工作区 / Tauri 测试；
+3. 执行前端 `pnpm check` / `pnpm build` 并打包 Tauri 2 NSIS 安装包；
 4. 生成 `SHA256SUMS.txt`；
 5. 在 tag 推送时自动创建 GitHub Release。
 
 ```bash
-git tag v0.4.1
-git push origin v0.4.1
+git tag -a v0.6.0 -m "Uproot v0.6.0"
+git push origin v0.6.0
 ```
 
 ## Windows 虚拟机实测
