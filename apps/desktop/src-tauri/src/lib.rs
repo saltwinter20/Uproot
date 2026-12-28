@@ -7,22 +7,22 @@ use uproot_core::immunize::{
     normalize_and_validate_thumbprint, rollback_immunization, ApplyImmunizeOptions,
 };
 use uproot_core::model::{
-    CertInfo, CleanupPlan, Confidence, ForensicEvent, ImmunizationMode, ImmunizationState,
-    RemoveReport, ScanReport, VerifyReport,
+    BackupManifest, CertInfo, CleanupPlan, Confidence, ForensicEvent, ImmunizationMode,
+    ImmunizationState, RemoveReport, ScanReport, VerifyReport,
 };
 use uproot_core::planner::{build_plan, PlanOptions};
 use uproot_core::platform::{
     default_adapter, InstalledAppRecord, ProcessRecord, ShortcutRecord,
 };
 use uproot_core::report::{read_json, write_json};
-use uproot_core::rules::load_rule_packs;
+use uproot_core::rules::{load_rule_packs, RulePack};
 use uproot_core::safemode::{cancel_safemode as core_cancel_safemode, prepare_safemode_stage};
 use uproot_core::scanner::scan_system;
 use uproot_core::target::{
-    analyze_target, scan_target, TargetAnalysis, TargetProfile, TargetSeed,
+    analyze_target, classify_target_events, scan_target, TargetAnalysis, TargetProfile, TargetSeed,
 };
 use uproot_core::verifier::verify_after_removal;
-use uproot_core::watch::inspect_recent_forensics;
+use uproot_core::watch::{inspect_recent_forensics, monitor_live};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -48,6 +48,115 @@ struct RulePackSummary {
     drivers_count: usize,
     blocked_thumbprints_count: usize,
     publishers: Vec<String>,
+    exclude_patterns: Vec<String>,
+    product_names: Vec<String>,
+    services: Vec<String>,
+    drivers: Vec<String>,
+    task_patterns: Vec<String>,
+    shortcut_ad_patterns: Vec<String>,
+    global_excludes: Vec<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct BackupItemSummary {
+    kind: uproot_core::model::ArtifactKind,
+    target: String,
+    display_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct BackupSummary {
+    manifest_id: String,
+    manifest_path: String,
+    backup_dir: String,
+    created_at: String,
+    restore_point_created: bool,
+    items_count: usize,
+    items: Vec<BackupItemSummary>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct RestoreResult {
+    restored_count: Option<usize>,
+    used_uac_worker: bool,
+}
+
+fn build_rule_pack_summary(p: RulePack) -> RulePackSummary {
+    let product_names = p.products.iter().map(|prod| prod.display_name.clone()).collect();
+    RulePackSummary {
+        id: p.meta.id,
+        name: p.meta.name,
+        version: p.meta.version,
+        description: p.meta.description,
+        products_count: p.products.len(),
+        services_count: p.persistence.services.len(),
+        drivers_count: p.persistence.drivers.len(),
+        blocked_thumbprints_count: p.publishers.blocked_thumbprints.len(),
+        publishers: p.publishers.patterns,
+        exclude_patterns: p.publishers.exclude_patterns,
+        product_names,
+        services: p.persistence.services,
+        drivers: p.persistence.drivers,
+        task_patterns: p.persistence.task_patterns,
+        shortcut_ad_patterns: p.persistence.shortcut_ad_patterns,
+        global_excludes: p.persistence.global_excludes,
+    }
+}
+
+fn list_backup_summaries(backup_root: &Path) -> Vec<BackupSummary> {
+    let Ok(entries) = std::fs::read_dir(backup_root) else {
+        return Vec::new();
+    };
+    let mut manifests: Vec<(String, BackupSummary)> = Vec::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let manifest_path = dir.join("manifest.json");
+        if !manifest_path.is_file() {
+            continue;
+        }
+        let Ok(manifest) = read_json::<BackupManifest>(&manifest_path) else {
+            continue;
+        };
+        let sort_key = manifest.created_at.to_rfc3339();
+        let items: Vec<BackupItemSummary> = manifest
+            .items
+            .into_iter()
+            .map(|item| {
+                let display_name = item
+                    .metadata
+                    .get("display_name")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                BackupItemSummary {
+                    kind: item.kind,
+                    target: item.target,
+                    display_name,
+                }
+            })
+            .collect();
+        let items_count = items.len();
+        manifests.push((
+            sort_key.clone(),
+            BackupSummary {
+                manifest_id: manifest.manifest_id,
+                manifest_path: manifest_path.display().to_string(),
+                backup_dir: manifest.backup_dir,
+                created_at: sort_key,
+                restore_point_created: manifest.restore_point_created,
+                items_count,
+                items,
+            },
+        ));
+    }
+    manifests.sort_by(|a, b| b.0.cmp(&a.0));
+    manifests.into_iter().map(|(_, summary)| summary).collect()
+}
+
+fn clamp_watch_duration(duration_secs: u64) -> u64 {
+    duration_secs.clamp(5, 120)
 }
 
 #[derive(Serialize)]
@@ -414,20 +523,53 @@ fn get_system_status() -> Result<SystemStatus, String> {
 #[tauri::command]
 fn list_rule_packs() -> Result<Vec<RulePackSummary>, String> {
     let packs = load_rule_packs(&[]).map_err(|e| e.to_string())?;
-    Ok(packs
-        .into_iter()
-        .map(|p| RulePackSummary {
-            id: p.meta.id,
-            name: p.meta.name,
-            version: p.meta.version,
-            description: p.meta.description,
-            products_count: p.products.len(),
-            services_count: p.persistence.services.len(),
-            drivers_count: p.persistence.drivers.len(),
-            blocked_thumbprints_count: p.publishers.blocked_thumbprints.len(),
-            publishers: p.publishers.patterns,
-        })
-        .collect())
+    Ok(packs.into_iter().map(build_rule_pack_summary).collect())
+}
+
+#[tauri::command]
+fn list_backups() -> Result<Vec<BackupSummary>, String> {
+    Ok(list_backup_summaries(&data_dir().join("backups")))
+}
+
+#[tauri::command]
+fn relaunch_as_admin() -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
+        let exe_ps = escape_ps_single_quoted(&exe.display().to_string());
+        let script = format!(
+            "$p = Start-Process -FilePath '{exe_ps}' -Verb RunAs -PassThru; if ($null -eq $p) {{ throw '已取消或无法以管理员身份启动' }}"
+        );
+        let mut utf16 = Vec::with_capacity(script.len() * 2);
+        for u in script.encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        let encoded = base64_encode(&utf16);
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                &encoded,
+            ])
+            .output()
+            .map_err(|e| format!("无法发起管理员重启: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if stderr.is_empty() {
+                "已取消或无法以管理员身份启动".to_string()
+            } else {
+                stderr
+            });
+        }
+        return Ok(true);
+    }
+    #[cfg(not(windows))]
+    {
+        Err("当前平台暂不支持一键以管理员身份重启".to_string())
+    }
 }
 
 #[tauri::command]
@@ -513,7 +655,7 @@ fn execute_cleanup_plan(plan: CleanupPlan, dry_run: bool) -> Result<RemoveReport
 }
 
 #[tauri::command]
-fn restore_backup(manifest_path: String) -> Result<usize, String> {
+fn restore_backup(manifest_path: String) -> Result<RestoreResult, String> {
     let adapter = default_adapter();
     #[cfg(windows)]
     if !adapter.is_admin() {
@@ -526,9 +668,17 @@ fn restore_backup(manifest_path: String) -> Result<usize, String> {
             "--confirm".to_string(),
         ];
         run_cli_elevated(&cli_exe, &args)?;
-        return Ok(1);
+        return Ok(RestoreResult {
+            restored_count: None,
+            used_uac_worker: true,
+        });
     }
-    restore_from_manifest(adapter.as_ref(), Path::new(&manifest_path)).map_err(|e| e.to_string())
+    let count = restore_from_manifest(adapter.as_ref(), Path::new(&manifest_path))
+        .map_err(|e| e.to_string())?;
+    Ok(RestoreResult {
+        restored_count: Some(count),
+        used_uac_worker: false,
+    })
 }
 
 #[tauri::command]
@@ -741,10 +891,38 @@ fn rollback_immunization_cmd(state_path: String) -> Result<ImmunizationState, St
 }
 
 #[tauri::command]
-fn collect_forensic_events(since_minutes: u64) -> Result<Vec<ForensicEvent>, String> {
+fn collect_forensic_events(
+    since_minutes: u64,
+    profile: Option<TargetProfile>,
+) -> Result<Vec<ForensicEvent>, String> {
     let packs = load_rule_packs(&[]).map_err(|e| e.to_string())?;
     let adapter = default_adapter();
-    inspect_recent_forensics(adapter.as_ref(), &packs, since_minutes).map_err(|e| e.to_string())
+    let mut events = inspect_recent_forensics(adapter.as_ref(), &packs, since_minutes)
+        .map_err(|e| e.to_string())?;
+    if let Some(ref target_profile) = profile {
+        classify_target_events(&mut events, target_profile);
+    }
+    Ok(events)
+}
+
+#[tauri::command]
+async fn monitor_live_events(
+    duration_secs: u64,
+    profile: Option<TargetProfile>,
+) -> Result<Vec<ForensicEvent>, String> {
+    let clamped = clamp_watch_duration(duration_secs);
+    tauri::async_runtime::spawn_blocking(move || {
+        let packs = load_rule_packs(&[]).map_err(|e| e.to_string())?;
+        let adapter = default_adapter();
+        let mut events =
+            monitor_live(adapter.as_ref(), &packs, clamped, 500).map_err(|e| e.to_string())?;
+        if let Some(ref target_profile) = profile {
+            classify_target_events(&mut events, target_profile);
+        }
+        Ok(events)
+    })
+    .await
+    .map_err(|e| format!("实时监测任务异常终止: {e}"))?
 }
 
 #[tauri::command]
@@ -1021,6 +1199,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_system_status,
             list_rule_packs,
+            list_backups,
+            relaunch_as_admin,
             run_scan,
             build_cleanup_plan,
             execute_cleanup_plan,
@@ -1033,6 +1213,7 @@ pub fn run() {
             apply_immunization_cmd,
             rollback_immunization_cmd,
             collect_forensic_events,
+            monitor_live_events,
             load_last_session,
             clear_session_cmd,
             load_immunization_state,
@@ -1121,5 +1302,80 @@ mod tests {
         assert!(verify_matches_remove(&matching, Some(&remove)));
         assert!(!verify_matches_remove(&stale, Some(&remove)));
         assert!(!verify_matches_remove(&matching, None));
+    }
+
+    #[test]
+    fn list_backup_summaries_sorts_newest_first_and_skips_corrupt_manifests() {
+        let root = std::env::temp_dir().join(format!(
+            "uproot-backup-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let older_dir = root.join("backup-old");
+        let newer_dir = root.join("backup-new");
+        let bad_dir = root.join("backup-bad");
+        std::fs::create_dir_all(&older_dir).ok();
+        std::fs::create_dir_all(&newer_dir).ok();
+        std::fs::create_dir_all(&bad_dir).ok();
+
+        let older = BackupManifest {
+            manifest_id: "m-old".to_string(),
+            created_at: Utc::now() - chrono::Duration::hours(2),
+            backup_dir: older_dir.display().to_string(),
+            restore_point_created: false,
+            items: vec![uproot_core::model::BackupItem {
+                backup_id: "b-1".to_string(),
+                kind: uproot_core::model::ArtifactKind::Shortcut,
+                target: "C:\\Users\\Alice\\Desktop\\Old.lnk".to_string(),
+                backup_file: None,
+                metadata: serde_json::json!({ "display_name": "Old.lnk" }),
+                created_at: Utc::now() - chrono::Duration::hours(2),
+            }],
+        };
+        let newer = BackupManifest {
+            manifest_id: "m-new".to_string(),
+            created_at: Utc::now(),
+            backup_dir: newer_dir.display().to_string(),
+            restore_point_created: true,
+            items: Vec::new(),
+        };
+        assert!(write_json(&older_dir.join("manifest.json"), &older).is_ok());
+        assert!(write_json(&newer_dir.join("manifest.json"), &newer).is_ok());
+        assert!(std::fs::write(bad_dir.join("manifest.json"), "{corrupt json").is_ok());
+
+        let summaries = list_backup_summaries(&root);
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries.first().map(|s| s.manifest_id.as_str()), Some("m-new"));
+        assert_eq!(summaries.get(1).map(|s| s.manifest_id.as_str()), Some("m-old"));
+        assert_eq!(
+            summaries
+                .get(1)
+                .and_then(|s| s.items.first())
+                .and_then(|i| i.display_name.as_deref()),
+            Some("Old.lnk")
+        );
+        assert!(std::fs::remove_dir_all(&root).is_ok());
+    }
+
+    #[test]
+    fn clamp_watch_duration_bounds_live_monitoring_window() {
+        assert_eq!(clamp_watch_duration(0), 5);
+        assert_eq!(clamp_watch_duration(30), 30);
+        assert_eq!(clamp_watch_duration(999), 120);
+    }
+
+    #[test]
+    fn build_rule_pack_summary_exposes_exclusions_and_details() {
+        let pack = RulePack::default_qihoo_360().ok();
+        assert!(pack.is_some());
+        if let Some(p) = pack {
+            let summary = build_rule_pack_summary(p);
+            assert!(!summary.product_names.is_empty());
+            assert!(!summary.exclude_patterns.is_empty());
+            assert!(!summary.global_excludes.is_empty());
+            assert!(summary.global_excludes.iter().any(|g| g.contains("fusion")));
+        }
     }
 }
