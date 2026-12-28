@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { AnimatePresence, Motion } from 'motion-v'
 import { Trash2 } from 'lucide-vue-next'
 import Button from '@/components/ui/Button.vue'
 import { t } from '@/lib/i18n'
+import { MOTION_SPRING_GENTLE } from '@/lib/motion'
 
 defineProps<{
   visible: boolean
@@ -19,9 +21,13 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <Transition name="bar-slide">
-    <footer
+  <AnimatePresence>
+    <Motion
       v-if="visible"
+      :initial="{ opacity: 0, y: 24 }"
+      :animate="{ opacity: 1, y: 0 }"
+      :exit="{ opacity: 0, y: 24 }"
+      :transition="MOTION_SPRING_GENTLE"
       class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-card px-6 py-3"
     >
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -40,20 +46,22 @@ const emit = defineEmits<{
         <Button
           v-if="hasPreview"
           :disabled="busy || selectedCount === 0"
+          class="rounded-xl"
           @click="emit('open-preview')"
         >
           <Trash2 class="h-4 w-4 stroke-[1.6]" />
-          {{ t('核对并执行清理 ({count})', { count: selectedCount }) }}
+          {{ t('预览并开始清理') }}
         </Button>
         <Button
           v-else
           :disabled="busy || selectedCount === 0"
+          class="rounded-xl"
           @click="emit('preview')"
         >
           <Trash2 class="h-4 w-4 stroke-[1.6]" />
-          {{ t('预览并准备清理 ({count})', { count: selectedCount }) }}
+          {{ t('预览并开始清理') }}
         </Button>
       </div>
-    </footer>
-  </Transition>
+    </Motion>
+  </AnimatePresence>
 </template>

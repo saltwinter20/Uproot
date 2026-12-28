@@ -1,111 +1,41 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { AlertTriangle, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, ChevronRight, RefreshCw } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
 import Badge from '@/components/ui/Badge.vue'
-import Button from '@/components/ui/Button.vue'
-import { eventInputValue } from '@/lib/events'
+import ScrollArea from '@/components/ui/ScrollArea.vue'
 import { t } from '@/lib/i18n'
+import { buildUnifiedCandidates } from '@/lib/plainFindings'
 import type { TargetCandidateList, TargetSeed } from '@/types/uproot'
-import type { PickerTab } from '@/types/view'
 
 const props = defineProps<{
-  tab: PickerTab
+  filterType: 'all' | 'shortcuts' | 'installed' | 'processes'
   query: string
   loading: boolean
   data: TargetCandidateList | null
   maxHeightClass?: string
+  showRefresh?: boolean
 }>()
 
 const emit = defineEmits<{
-  'update:tab': [value: PickerTab]
-  'update:query': [value: string]
   refresh: []
   select: [seed: TargetSeed, labelPath: string]
 }>()
 
-function baseName(p: string): string {
-  return p.split(/[\\/]/).pop() || p
+const candidates = computed(() =>
+  buildUnifiedCandidates(props.data, props.query, props.filterType),
+)
+
+function localizedSubtitle(subtitle: string): string {
+  return subtitle
+    .split(' · ')
+    .map((part) => t(part))
+    .join(' · ')
 }
-
-const filteredShortcuts = computed(() => {
-  const q = props.query.trim().toLowerCase()
-  const list = props.data?.shortcuts ?? []
-  if (!q) return list
-  return list.filter(
-    (s) => s.path.toLowerCase().includes(q) || (s.target_path ?? '').toLowerCase().includes(q),
-  )
-})
-
-const filteredInstalledApps = computed(() => {
-  const q = props.query.trim().toLowerCase()
-  const list = props.data?.installed_apps ?? []
-  if (!q) return list
-  return list.filter(
-    (a) =>
-      a.display_name.toLowerCase().includes(q) ||
-      (a.publisher ?? '').toLowerCase().includes(q) ||
-      (a.install_location ?? '').toLowerCase().includes(q),
-  )
-})
-
-const filteredProcesses = computed(() => {
-  const q = props.query.trim().toLowerCase()
-  const list = props.data?.processes ?? []
-  if (!q) return list
-  return list.filter(
-    (p) =>
-      p.name.toLowerCase().includes(q) ||
-      (p.executable_path ?? '').toLowerCase().includes(q) ||
-      String(p.pid).includes(q),
-  )
-})
 </script>
 
 <template>
   <div class="flex flex-col">
-    <div class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-      <div class="inline-flex flex-wrap rounded-lg border bg-muted/60 p-0.5 text-xs">
-        <button
-          type="button"
-          class="h-7 cursor-pointer rounded-md px-3 font-medium transition-[background-color,color] duration-150 tabular-nums"
-          :class="tab === 'shortcuts' ? 'surface-raised bg-card text-foreground shadow-[0_1px_2px_rgba(17,24,39,0.06)] dark:shadow-none' : 'text-muted-foreground hover:text-foreground'"
-          @click="emit('update:tab', 'shortcuts')"
-        >
-          {{ t('桌面快捷方式') }} ({{ filteredShortcuts.length }})
-        </button>
-        <button
-          type="button"
-          class="h-7 cursor-pointer rounded-md px-3 font-medium transition-[background-color,color] duration-150 tabular-nums"
-          :class="tab === 'installed' ? 'surface-raised bg-card text-foreground shadow-[0_1px_2px_rgba(17,24,39,0.06)] dark:shadow-none' : 'text-muted-foreground hover:text-foreground'"
-          @click="emit('update:tab', 'installed')"
-        >
-          {{ t('已安装程序列表') }} ({{ filteredInstalledApps.length }})
-        </button>
-        <button
-          type="button"
-          class="h-7 cursor-pointer rounded-md px-3 font-medium transition-[background-color,color] duration-150 tabular-nums"
-          :class="tab === 'processes' ? 'surface-raised bg-card text-foreground shadow-[0_1px_2px_rgba(17,24,39,0.06)] dark:shadow-none' : 'text-muted-foreground hover:text-foreground'"
-          @click="emit('update:tab', 'processes')"
-        >
-          {{ t('运行中进程列表') }} ({{ filteredProcesses.length }})
-        </button>
-      </div>
-      <div class="flex items-center gap-2">
-        <input
-          :value="query"
-          @input="emit('update:query', eventInputValue($event))"
-          type="text"
-          :placeholder="t('搜索名称、路径、发布者或进程名…')"
-          class="h-8 w-44 rounded-lg border border-input bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring sm:w-56"
-        />
-        <Button variant="outline" size="sm" :disabled="loading" @click="emit('refresh')">
-          <RefreshCw :class="['h-3.5 w-3.5 stroke-[1.6]', loading && 'animate-spin']" />
-          {{ t('刷新列表') }}
-        </Button>
-      </div>
-    </div>
-
     <div v-if="data?.warnings?.length" class="border-b px-4 py-2.5">
       <Alert variant="warning" class="py-2 text-xs">
         <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 stroke-[1.6]" />
@@ -116,83 +46,58 @@ const filteredProcesses = computed(() => {
       </Alert>
     </div>
 
-    <div class="overflow-y-auto p-2" :class="maxHeightClass ?? 'max-h-72'">
-      <div v-if="loading" class="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
+    <ScrollArea :viewport-class="maxHeightClass ?? 'max-h-[380px]'">
+      <div v-if="loading" class="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
         <RefreshCw class="h-4 w-4 animate-spin stroke-[1.6]" />
         <span>{{ t('正在读取本机快捷方式、已安装程序与进程列表…') }}</span>
       </div>
-      <template v-else-if="tab === 'shortcuts'">
-        <div v-if="!filteredShortcuts.length" class="py-8 text-center text-xs text-muted-foreground">{{ t('未找到匹配项。') }}</div>
+      <div v-else-if="!candidates.length" class="py-12 text-center text-sm text-muted-foreground">
+        {{ t('未找到匹配项。') }}
+      </div>
+      <div v-else class="divide-y divide-border">
         <button
-          v-for="(sc, idx) in filteredShortcuts"
-          :key="idx"
+          v-for="(item, idx) in candidates"
+          :key="item.key"
           type="button"
-          class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs transition-colors hover:bg-accent"
-          @click="emit('select', { kind: 'shortcut', path: sc.path }, sc.path)"
+          class="group flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors duration-150 hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          @click="emit('select', item.seed, item.labelPath)"
         >
-          <div class="min-w-0">
-            <div class="truncate font-medium text-foreground">{{ baseName(sc.path) }}</div>
-            <div class="truncate font-mono text-xs text-muted-foreground">{{ sc.target_path || sc.path }}</div>
-          </div>
-          <Badge v-if="sc.is_public_desktop" variant="outline">{{ t('公共桌面') }}</Badge>
-        </button>
-      </template>
-      <template v-else-if="tab === 'installed'">
-        <div v-if="!filteredInstalledApps.length" class="py-8 text-center text-xs text-muted-foreground">{{ t('未找到匹配项。') }}</div>
-        <button
-          v-for="(app, idx) in filteredInstalledApps"
-          :key="idx"
-          type="button"
-          class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs transition-colors hover:bg-accent"
-          @click="
-            emit(
-              'select',
-              {
-                kind: 'installed_app',
-                registry_key: app.registry_key,
-                display_name: app.display_name,
-                install_location: app.install_location,
-              },
-              app.install_location || app.display_name,
-            )
-          "
-        >
-          <div class="min-w-0">
-            <div class="truncate font-medium text-foreground">{{ app.display_name }}</div>
-            <div class="truncate text-xs text-muted-foreground">
-              {{ app.publisher || t('未知发布者') }} · <span class="font-mono">{{ app.install_location || t('未定位') }}</span>
+          <div class="flex min-w-0 flex-1 items-center gap-3.5">
+            <div
+              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+              :class="item.colorClass"
+              aria-hidden="true"
+            >
+              {{ item.monogram }}
+            </div>
+            <div class="min-w-0 flex-1 space-y-0.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="truncate text-sm font-semibold text-foreground">{{ item.name }}</span>
+                <Badge
+                  v-if="item.badge"
+                  :variant="item.badgeTone === 'warning' ? 'warning' : 'secondary'"
+                  class="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                >
+                  {{ t(item.badge) }}
+                </Badge>
+              </div>
+              <div class="truncate text-xs text-muted-foreground">{{ localizedSubtitle(item.subtitle) }}</div>
             </div>
           </div>
-          <Badge v-if="app.display_version" variant="outline">v{{ app.display_version }}</Badge>
+
+          <span
+            class="inline-flex shrink-0 items-center gap-0.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-150"
+            :class="
+              idx === 0
+                ? 'bg-brand-soft text-brand group-hover:bg-brand group-hover:text-brand-foreground'
+                : 'text-muted-foreground group-hover:bg-accent group-hover:text-foreground'
+            "
+          >
+            <span>{{ t('查看残留') }}</span>
+            <ChevronRight class="h-3.5 w-3.5 stroke-[1.9] transition-transform duration-150 group-hover:translate-x-0.5" />
+          </span>
         </button>
-      </template>
-      <template v-else>
-        <div v-if="!filteredProcesses.length" class="py-8 text-center text-xs text-muted-foreground">{{ t('未找到匹配项。') }}</div>
-        <button
-          v-for="(proc, idx) in filteredProcesses"
-          :key="`${proc.pid}-${idx}`"
-          type="button"
-          class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs transition-colors hover:bg-accent"
-          @click="
-            emit(
-              'select',
-              {
-                kind: 'process',
-                pid: proc.pid,
-                name: proc.name,
-                executable_path: proc.executable_path,
-              },
-              proc.executable_path || proc.name,
-            )
-          "
-        >
-          <div class="min-w-0">
-            <div class="truncate font-medium text-foreground">{{ proc.name }}</div>
-            <div class="truncate font-mono text-xs text-muted-foreground">{{ proc.executable_path || proc.command_line || '—' }}</div>
-          </div>
-          <Badge variant="outline">PID {{ proc.pid }}</Badge>
-        </button>
-      </template>
-    </div>
+      </div>
+    </ScrollArea>
   </div>
 </template>

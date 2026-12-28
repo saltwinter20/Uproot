@@ -1,118 +1,181 @@
 <script setup lang="ts">
-import { ChevronRight, Lock } from 'lucide-vue-next'
+import { computed } from 'vue'
+import { LayoutGroup, Motion } from 'motion-v'
+import { Activity, ChevronRight, Lock, Package, Sparkles } from 'lucide-vue-next'
 import Badge from '@/components/ui/Badge.vue'
-import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
+import Tooltip from '@/components/ui/Tooltip.vue'
 import { t } from '@/lib/i18n'
-import { ARTIFACT_KIND_LABELS, type Finding } from '@/types/uproot'
-import type { FindingGroup } from '@/types/view'
+import { MOTION_SPRING_SNAPPY } from '@/lib/motion'
+import {
+  buildPlainGroups,
+  plainFindingTitle,
+  plainKindTag,
+  type PlainCategoryId,
+} from '@/lib/plainFindings'
+import type { Finding, TargetAnalysis } from '@/types/uproot'
 
-defineProps<{
-  groups: FindingGroup[]
-  expandedGroups: Set<string>
+const props = defineProps<{
+  findings: Finding[]
+  targetAnalysis: TargetAnalysis | null
   selectedIds: Set<string>
   activeFindingId: string | null
+  drawerOpen: boolean
   readOnly: boolean
 }>()
 
 const emit = defineEmits<{
-  'toggle-group': [productName: string]
-  'select-group': [productName: string, select: boolean]
   'toggle-finding': [finding: Finding, checked: boolean]
-  'select-finding': [finding: Finding]
-  'reset-filters': []
+  'toggle-category': [items: Finding[], select: boolean]
+  'inspect-finding': [finding: Finding]
 }>()
+
+const grouped = computed(() =>
+  buildPlainGroups(props.findings, props.selectedIds, props.targetAnalysis),
+)
+
+function categoryIcon(id: PlainCategoryId) {
+  if (id === 'background') return Activity
+  if (id === 'sources') return Sparkles
+  return Package
+}
+
+function isSourceFinding(f: Finding): boolean {
+  return (
+    f.extra?.['source_candidate'] === true ||
+    f.kind === 'wmi_subscription' ||
+    grouped.value.sourceTargets.has(f.target.toLowerCase())
+  )
+}
+
+function inspectFirstProtected() {
+  const first = grouped.value.protectedItems.at(0)
+  if (first) emit('inspect-finding', first)
+}
 </script>
 
 <template>
-  <div class="space-y-3">
-    <Card v-if="!groups.length" class="space-y-3 p-6 text-center">
-      <div class="text-sm text-muted-foreground">{{ t('没有符合当前搜索或筛选条件的条目。') }}</div>
-      <Button variant="outline" size="sm" @click="emit('reset-filters')">{{ t('清除筛选') }}</Button>
-    </Card>
-
-    <Card v-for="group in groups" :key="group.productName" class="overflow-hidden">
-      <button
-        type="button"
-        class="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-3 text-left transition-colors hover:bg-muted/70"
-        @click="emit('toggle-group', group.productName)"
-      >
-        <div class="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
-          <ChevronRight
-            class="h-4 w-4 shrink-0 stroke-[1.6] text-muted-foreground transition-transform duration-150"
-            :class="expandedGroups.has(group.productName) && 'rotate-90'"
-          />
-          <span class="truncate">{{ group.productName }}</span>
-          <span class="font-mono text-xs font-normal text-muted-foreground tabular-nums">{{ group.items.length }}</span>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <template v-if="!readOnly && groups.length > 1 && group.removableCount > 0">
-            <span
-              role="button"
-              tabindex="0"
-              class="rounded-md px-2 py-0.5 text-xs font-normal text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              @click.stop="emit('select-group', group.productName, true)"
-              @keyup.enter.stop="emit('select-group', group.productName, true)"
-            >{{ t('全选本组') }}</span>
-            <span
-              v-if="group.selectedRemovableCount > 0"
-              role="button"
-              tabindex="0"
-              class="rounded-md px-2 py-0.5 text-xs font-normal text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              @click.stop="emit('select-group', group.productName, false)"
-              @keyup.enter.stop="emit('select-group', group.productName, false)"
-            >{{ t('清空本组') }}</span>
-          </template>
-          <Badge v-if="group.protectedCount" variant="success">{{ t('保护 {count}', { count: group.protectedCount }) }}</Badge>
-          <Badge v-if="group.safemodeCount" variant="destructive">{{ t('安全模式 {count}', { count: group.safemodeCount }) }}</Badge>
-        </div>
-      </button>
-
-      <div class="accordion" :data-open="expandedGroups.has(group.productName)">
-        <div class="accordion-inner divide-y">
-          <div
-            v-for="f in group.items"
-            :key="f.id"
-            @click="emit('select-finding', f)"
-            :class="[
-              'relative flex cursor-pointer items-start gap-3 px-4 py-3 text-sm transition-[background-color] duration-150',
-              activeFindingId === f.id
-                ? 'bg-brand-soft'
-                : 'hover:bg-accent/55',
-            ]"
-          >
-            <!-- Signature cobalt active rail -->
-            <span
-              v-if="activeFindingId === f.id"
-              class="absolute left-0 top-0 bottom-0 w-0.5 bg-brand"
-              aria-hidden="true"
-            />
-            <div class="pt-0.5" @click.stop>
-              <Checkbox
-                :model-value="selectedIds.has(f.id)"
-                :disabled="!f.removable || readOnly"
-                @update:model-value="(v) => emit('toggle-finding', f, v)"
+  <Card class="overflow-hidden rounded-2xl">
+    <LayoutGroup id="plain-findings-list">
+      <div class="divide-y divide-border">
+        <section
+          v-for="group in grouped.groups"
+          :key="group.id"
+          class="space-y-1.5 px-5 py-4"
+        >
+          <div class="flex items-center justify-between gap-2 pb-1">
+            <div class="flex min-w-0 items-center gap-2">
+              <component
+                :is="categoryIcon(group.id)"
+                class="h-4 w-4 shrink-0 stroke-[1.8]"
+                :class="group.id === 'sources' ? 'text-warning' : 'text-brand'"
               />
+              <span class="truncate text-sm font-semibold text-foreground">{{ t(group.titleKey) }}</span>
+              <Badge
+                v-if="group.recommendedBadge"
+                variant="warning"
+                class="rounded-full px-2 py-0.5 text-[11px] font-medium"
+              >
+                {{ t('建议清理') }}
+              </Badge>
+              <span class="font-mono text-xs text-muted-foreground tabular-nums">
+                {{ t('{count} 项', { count: group.items.length }) }}
+              </span>
             </div>
-            <div class="min-w-0 flex-1 space-y-1">
-              <div class="flex items-center justify-between gap-3">
-                <span class="truncate text-sm font-medium text-foreground">{{ f.display_name }}</span>
-                <div class="flex shrink-0 items-center gap-2">
-                  <Badge v-if="f.likely_needs_safemode" variant="destructive">{{ t('建议安全模式') }}</Badge>
-                  <Badge v-else-if="!f.removable" variant="success">
-                    <Lock class="h-3 w-3 stroke-[1.75]" />
-                    {{ t('受保护') }}
-                  </Badge>
-                  <Badge v-else-if="f.confidence === 'low'" variant="secondary">{{ t('低(疑似)') }}</Badge>
-                  <span class="hidden text-xs text-muted-foreground sm:inline">{{ t(ARTIFACT_KIND_LABELS[f.kind]) }}</span>
+
+            <button
+              v-if="!readOnly"
+              type="button"
+              class="cursor-pointer rounded-md px-2 py-0.5 text-xs font-medium transition-colors hover:bg-accent"
+              :class="group.selectedCount === group.removableCount ? 'text-muted-foreground' : 'text-brand'"
+              @click="emit('toggle-category', group.items, group.selectedCount < group.removableCount)"
+            >
+              {{ group.selectedCount === group.removableCount ? t('已全选') : t('全选本组') }}
+            </button>
+          </div>
+
+          <div class="space-y-0.5">
+            <div
+              v-for="f in group.items"
+              :key="f.id"
+              class="group relative flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2.5 transition-colors duration-150"
+              :class="
+                drawerOpen && activeFindingId === f.id
+                  ? 'bg-brand-soft'
+                  : 'hover:bg-accent/60'
+              "
+              @click="emit('inspect-finding', f)"
+            >
+              <Motion
+                v-if="drawerOpen && activeFindingId === f.id"
+                layout-id="plain-finding-rail"
+                :transition="MOTION_SPRING_SNAPPY"
+                class="pointer-events-none absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-brand"
+                aria-hidden="true"
+              />
+              <div class="flex min-w-0 flex-1 items-center gap-3">
+                <div class="shrink-0" @click.stop>
+                  <Checkbox
+                    :model-value="selectedIds.has(f.id)"
+                    :disabled="!f.removable || readOnly"
+                    @update:model-value="(v) => emit('toggle-finding', f, v)"
+                  />
                 </div>
+                <span class="truncate text-sm font-medium text-foreground">
+                  {{ plainFindingTitle(f, t) }}
+                </span>
               </div>
-              <div class="truncate font-mono text-xs text-muted-foreground selectable">{{ f.target }}</div>
+
+              <div class="flex shrink-0 items-center gap-2">
+                <Badge
+                  v-if="f.likely_needs_safemode"
+                  variant="destructive"
+                  class="rounded-full px-2 py-0.5 text-[11px]"
+                >
+                  {{ t('建议安全模式') }}
+                </Badge>
+                <Badge
+                  v-else-if="f.confidence === 'low'"
+                  variant="secondary"
+                  class="rounded-full px-2 py-0.5 text-[11px]"
+                >
+                  {{ t('低(疑似)') }}
+                </Badge>
+                <Badge
+                  v-else
+                  :variant="isSourceFinding(f) ? 'warning' : 'outline'"
+                  class="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                >
+                  {{ plainKindTag(f.kind, isSourceFinding(f), t) }}
+                </Badge>
+                <ChevronRight class="h-3.5 w-3.5 text-muted-foreground/45 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground" />
+              </div>
             </div>
           </div>
+        </section>
+
+        <!-- Calm protected data footer banner -->
+        <div
+          v-if="grouped.protectedItems.length > 0"
+          class="p-3"
+        >
+          <Tooltip :text="t('点击查看该项的命中证据与审计信息')" side="top">
+            <button
+              type="button"
+              class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-success/25 bg-success/8 px-4 py-3 text-left text-xs transition-colors hover:bg-success/12"
+              @click="inspectFirstProtected"
+            >
+              <div class="flex min-w-0 items-center gap-2.5 text-success">
+                <Lock class="h-4 w-4 shrink-0 stroke-[1.8]" />
+                <span class="font-semibold">{{ t('已自动保护') }}</span>
+                <span class="truncate text-success/90">{{ t('浏览器书签与个人资料不会被删除') }}</span>
+              </div>
+              <ChevronRight class="h-3.5 w-3.5 shrink-0 text-success/75" />
+            </button>
+          </Tooltip>
         </div>
       </div>
-    </Card>
-  </div>
+    </LayoutGroup>
+  </Card>
 </template>

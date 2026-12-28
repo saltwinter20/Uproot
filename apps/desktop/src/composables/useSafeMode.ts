@@ -10,6 +10,7 @@ interface SafeModeDeps {
   errorMsg: Ref<string | null>
   showToast: (msg: string) => void
   askConfirm: (opts: ConfirmDialogState) => void
+  onBootStateChanged?: (armed: boolean) => void
 }
 
 export function useSafeMode(deps: SafeModeDeps) {
@@ -29,6 +30,7 @@ export function useSafeMode(deps: SafeModeDeps) {
         path: res.staged_plan_path,
         state: t(res.boot_entry_modified ? '是，一次性 safeboot minimal' : '否，仅生成阶段文件'),
       })
+      if (res.boot_entry_modified) deps.onBootStateChanged?.(true)
       deps.showToast(t('安全模式阶段任务已生成'))
     } catch (e) {
       deps.errorMsg.value = String(e)
@@ -69,6 +71,7 @@ export function useSafeMode(deps: SafeModeDeps) {
     deps.errorMsg.value = null
     try {
       await cancelSafeMode()
+      deps.onBootStateChanged?.(false)
       safeModeResult.value = t('已清除 safeboot 标志，恢复正常启动。')
       deps.showToast(t('已恢复正常启动'))
     } catch (e) {

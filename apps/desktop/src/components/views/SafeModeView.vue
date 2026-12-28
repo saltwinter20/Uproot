@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { AlertTriangle, ArrowLeft, CheckCircle2, RotateCcw, ShieldAlert } from 'lucide-vue-next'
+import { AnimatePresence, Motion } from 'motion-v'
+import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronRight, RotateCcw, ShieldAlert } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
+import ScrollArea from '@/components/ui/ScrollArea.vue'
 import { t } from '@/lib/i18n'
+import { MOTION_PANEL } from '@/lib/motion'
 import { ARTIFACT_KIND_LABELS, type Finding } from '@/types/uproot'
 
 defineProps<{
@@ -14,23 +17,32 @@ defineProps<{
   busy: boolean
   result: string | null
   showBackButton?: boolean
+  showVerifyButton?: boolean
 }>()
 
 const emit = defineEmits<{
   prepare: [armBoot: boolean]
   cancel: []
   back: []
+  'open-verify': []
 }>()
 </script>
 
 <template>
-  <Card class="space-y-4 p-6">
+  <Card class="mx-auto max-w-[960px] space-y-4 rounded-2xl p-6">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="space-y-1">
-        <Button v-if="showBackButton" variant="ghost" size="sm" class="-ml-2 mb-1" @click="emit('back')">
-          <ArrowLeft class="h-3.5 w-3.5 stroke-[1.6]" />
-          {{ t('返回清理结果') }}
-        </Button>
+        <div v-if="showBackButton || showVerifyButton" class="mb-1 flex flex-wrap items-center gap-2">
+          <Button v-if="showBackButton" variant="ghost" size="sm" class="-ml-2" @click="emit('back')">
+            <ArrowLeft class="h-3.5 w-3.5 stroke-[1.6]" />
+            {{ t('返回清理结果') }}
+          </Button>
+          <Button v-if="showVerifyButton" variant="outline" size="sm" :disabled="busy" @click="emit('open-verify')">
+            <CheckCircle2 class="h-3.5 w-3.5 stroke-[1.6]" />
+            <span>{{ t('去复检页面') }}</span>
+            <ChevronRight class="h-3.5 w-3.5 stroke-[1.6]" />
+          </Button>
+        </div>
         <h2 class="text-base font-semibold text-foreground">{{ t('安全模式一次性编排（无 GUI 执行保障）') }}</h2>
         <p class="max-w-3xl text-sm text-muted-foreground">
           {{ t('Windows 最小安全模式下 WebView2 常无法启动。因此由本界面生成阶段任务，重启进入安全模式后由纯单文件') }}
@@ -59,15 +71,17 @@ const emit = defineEmits<{
       <div class="text-xs font-semibold text-foreground tabular-nums">
         {{ t('待交给安全模式处理的锁定项（{count} 项）', { count: deferredItems.length }) }}
       </div>
-      <div class="max-h-56 divide-y overflow-y-auto rounded-lg border">
-        <div v-for="item in deferredItems" :key="item.id" class="space-y-0.5 px-3 py-2 text-xs">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-medium text-foreground">{{ item.display_name }}</span>
-            <Badge variant="outline">{{ t(ARTIFACT_KIND_LABELS[item.kind]) }}</Badge>
+      <ScrollArea viewport-class="max-h-56" class="rounded-lg border">
+        <div class="divide-y">
+          <div v-for="item in deferredItems" :key="item.id" class="space-y-0.5 px-3 py-2 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-medium text-foreground">{{ item.display_name }}</span>
+              <Badge variant="outline">{{ t(ARTIFACT_KIND_LABELS[item.kind]) }}</Badge>
+            </div>
+            <div class="truncate font-mono text-muted-foreground selectable">{{ item.target }}</div>
           </div>
-          <div class="truncate font-mono text-muted-foreground selectable">{{ item.target }}</div>
         </div>
-      </div>
+      </ScrollArea>
     </div>
     <div v-else class="rounded-lg border border-dashed bg-muted/20 px-4 py-4 text-xs text-muted-foreground">
       {{ t('当前没有待处理的锁定项。如需取消之前写入的安全模式启动标志，仍可在下方操作。') }}
@@ -87,17 +101,33 @@ const emit = defineEmits<{
       </Button>
     </div>
 
-    <div v-if="result || safeBootArmed" class="space-y-2 rounded-lg border bg-muted/35 p-4 text-xs">
-      <div v-if="result" class="break-all font-mono text-foreground selectable">{{ result }}</div>
-      <div v-if="safeBootArmed" class="space-y-1 border-t pt-2 text-secondary-foreground">
-        <div class="flex items-center gap-1.5 font-medium text-success">
-          <CheckCircle2 class="h-3.5 w-3.5 stroke-[1.75]" />
-          {{ t('写入后只需完成以下三步：') }}
+    <AnimatePresence>
+      <Motion
+        v-if="result || safeBootArmed"
+        :initial="{ opacity: 0, y: 6 }"
+        :animate="{ opacity: 1, y: 0 }"
+        :exit="{ opacity: 0, y: -4 }"
+        :transition="MOTION_PANEL"
+        class="space-y-3 rounded-xl border bg-muted/35 p-4 text-xs"
+      >
+        <div v-if="result" class="break-all font-mono text-foreground selectable">{{ result }}</div>
+        <div v-if="safeBootArmed" class="flex flex-wrap items-end justify-between gap-4 border-t pt-3 text-secondary-foreground">
+          <div class="space-y-1">
+            <div class="flex items-center gap-1.5 font-medium text-success">
+              <CheckCircle2 class="h-3.5 w-3.5 stroke-[1.75]" />
+              {{ t('写入后只需完成以下三步：') }}
+            </div>
+            <div>{{ t('1. 保存手头工作，关闭其他软件') }}</div>
+            <div>{{ t('2. 手动重启电脑（启动后会自动执行清理并恢复正常启动）') }}</div>
+            <div>{{ t('3. 回到桌面后重新打开 Uproot 点击「立即复检」') }}</div>
+          </div>
+          <Button v-if="showVerifyButton" size="sm" :disabled="busy" @click="emit('open-verify')">
+            <CheckCircle2 class="h-3.5 w-3.5 stroke-[1.6]" />
+            <span>{{ t('进入复检页面') }}</span>
+            <ChevronRight class="h-3.5 w-3.5 stroke-[1.6]" />
+          </Button>
         </div>
-        <div>{{ t('1. 保存手头工作，关闭其他软件') }}</div>
-        <div>{{ t('2. 手动重启电脑（启动后会自动执行清理并恢复正常启动）') }}</div>
-        <div>{{ t('3. 回到桌面后重新打开 Uproot 点击「立即复检」') }}</div>
-      </div>
-    </div>
+      </Motion>
+    </AnimatePresence>
   </Card>
 </template>

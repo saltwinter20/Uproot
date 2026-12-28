@@ -2,9 +2,9 @@
 import { AlertTriangle } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
 import CleanupCompletionCard from '@/components/workbench/CleanupCompletionCard.vue'
-import EvidenceInspector from '@/components/workbench/EvidenceInspector.vue'
+import CleanupSummaryCard from '@/components/workbench/CleanupSummaryCard.vue'
+import EvidenceDrawer from '@/components/workbench/EvidenceDrawer.vue'
 import FindingsList from '@/components/workbench/FindingsList.vue'
-import FindingsToolbar from '@/components/workbench/FindingsToolbar.vue'
 import TargetImmunizeCard from '@/components/workbench/TargetImmunizeCard.vue'
 import TargetSummaryCard from '@/components/workbench/TargetSummaryCard.vue'
 import WorkbenchEntry from '@/components/workbench/WorkbenchEntry.vue'
@@ -27,8 +27,6 @@ import type {
   CleanupResultGroup,
   EffectiveStrength,
   EntryMode,
-  FindingFilter,
-  FindingGroup,
   FindingStats,
   PickerTab,
   RemoveSummary,
@@ -48,12 +46,12 @@ defineProps<{
   pickerData: TargetCandidateList | null
   scanReport: ScanReport | null
   cleanupPlan: CleanupPlan | null
+  dryRunReady: boolean
   removeReport: RemoveReport | null
   verifyReport: VerifyReport | null
   targetAnalysis: TargetAnalysis | null
   targetModeActive: boolean
   currentTargetName: string | null
-  showTargetDetails: boolean
   showCleanupDetails: boolean
   removeSummary: RemoveSummary | null
   cleanupResultGroups: CleanupResultGroup[]
@@ -65,17 +63,11 @@ defineProps<{
   immunizationStateInfo: ImmunizationStateInfo | null
   effectiveStrength: EffectiveStrength
   strengthCounts: Record<Strength, number>
-  findingsFilter: FindingFilter
-  findingsQuery: string
-  hasActiveFilter: boolean
-  showFilterMenu: boolean
   stats: FindingStats
   runUninstallers: boolean
-  createRestorePoint: boolean
-  groupedFindings: FindingGroup[]
-  expandedGroups: Set<string>
   selectedIds: Set<string>
   activeFinding: Finding | null
+  auditDrawerOpen: boolean
 }>()
 
 const emit = defineEmits<{
@@ -91,13 +83,12 @@ const emit = defineEmits<{
   'update:pickerQuery': [value: string]
   'refresh-picker': []
   'select-seed': [seed: TargetSeed, labelPath: string]
-  'update:showTargetDetails': [value: boolean]
   'change-target': []
-  'reanalyze-target': []
-  'preview-target-immunize': []
   'update:showCleanupDetails': [value: boolean]
   'retry-failed': []
   verify: []
+  preview: []
+  'open-preview': []
   'open-safemode': []
   'open-immunize': []
   'open-watch': []
@@ -105,30 +96,24 @@ const emit = defineEmits<{
   'open-backups': []
   'restore-backup': []
   'new-task': []
+  'preview-target-immunize': []
   'update:targetImmMode': [value: ImmunizationMode]
   'update:targetBlockCert': [value: boolean]
   'apply-target-imm': []
   'rollback-imm': []
   'close-target-imm': []
   'change-strength': [strength: Strength]
-  'select-all': []
-  'clear-selection': []
-  'update:findingsFilter': [filter: FindingFilter]
-  'toggle-filter': [filter: FindingFilter]
-  'update:findingsQuery': [value: string]
-  'reset-filters': []
-  'update:showFilterMenu': [value: boolean]
   'update:runUninstallers': [value: boolean]
-  'update:createRestorePoint': [value: boolean]
-  'toggle-group': [name: string]
-  'select-group': [name: string, select: boolean]
   'toggle-finding': [finding: Finding, checked: boolean]
-  'select-finding': [finding: Finding]
+  'toggle-category': [items: Finding[], select: boolean]
+  'inspect-finding': [finding: Finding]
+  'update:auditDrawerOpen': [value: boolean]
 }>()
 </script>
 
 <template>
   <div class="space-y-4">
+    <!-- Screen 1: Minimalist Home -->
     <WorkbenchEntry
       v-if="!scanReport"
       :entry-mode="entryMode"
@@ -155,121 +140,117 @@ const emit = defineEmits<{
       @select-seed="(seed, label) => emit('select-seed', seed, label)"
     />
 
-    <TargetSummaryCard
-      v-else-if="!removeReport"
-      :scan-report="scanReport"
-      :target-analysis="targetAnalysis"
-      :target-mode-active="targetModeActive"
-      :show-details="showTargetDetails"
-      :has-target-imm-preview="!!targetImmPreview"
-      :drag-active="dragActive"
-      :busy="busy"
-      @update:show-details="emit('update:showTargetDetails', $event)"
-      @update:drag-active="emit('update:dragActive', $event)"
-      @browser-drop="emit('browser-drop', $event)"
-      @change-target="emit('change-target')"
-      @reanalyze-target="emit('reanalyze-target')"
-      @rule-scan="emit('rule-scan')"
-      @preview-target-immunize="emit('preview-target-immunize')"
-    />
+    <!-- Screen 4: Cleanup Complete & Next Steps -->
+    <div v-else-if="removeReport && removeSummary" class="space-y-4">
+      <CleanupCompletionCard
+        :remove-report="removeReport"
+        :scan-report="scanReport"
+        :cleanup-plan="cleanupPlan"
+        :summary="removeSummary"
+        :result-groups="cleanupResultGroups"
+        :failed-count="failedCount"
+        :protected-count="stats.protected"
+        :target-name="currentTargetName"
+        :target-mode-active="targetModeActive"
+        :verify-report="verifyReport"
+        :show-details="showCleanupDetails"
+        :busy="busy"
+        @update:show-details="emit('update:showCleanupDetails', $event)"
+        @retry-failed="emit('retry-failed')"
+        @verify="emit('verify')"
+        @open-safemode="emit('open-safemode')"
+        @open-immunize="emit('open-immunize')"
+        @open-watch="emit('open-watch')"
+        @open-verify="emit('open-verify')"
+        @open-backups="emit('open-backups')"
+        @restore-backup="emit('restore-backup')"
+        @new-task="emit('new-task')"
+      />
 
-    <Alert v-if="scanReport?.warnings?.length" variant="warning">
-      <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
-      <div class="space-y-1 text-xs">
-        <div class="font-medium">{{ t('扫描提示（{count} 条）', { count: scanReport.warnings.length }) }}</div>
-        <div v-for="(w, idx) in scanReport.warnings" :key="idx" class="selectable">
-          <span class="font-mono text-muted-foreground">[{{ w.layer }}]</span> {{ w.message }}
+      <div v-if="targetImmPreview && targetAnalysis" class="mx-auto max-w-[780px]">
+        <TargetImmunizeCard
+          :target-analysis="targetAnalysis"
+          :preview="targetImmPreview"
+          :preview-stale="targetImmPreviewStale"
+          :mode="targetImmMode"
+          :block-cert="targetBlockCert"
+          :state-info="immunizationStateInfo"
+          :busy="busy"
+          @update:mode="emit('update:targetImmMode', $event)"
+          @update:block-cert="emit('update:targetBlockCert', $event)"
+          @regenerate="emit('preview-target-immunize')"
+          @apply="emit('apply-target-imm')"
+          @rollback="emit('rollback-imm')"
+          @close="emit('close-target-imm')"
+        />
+      </div>
+    </div>
+
+    <!-- Screen 2 & Screen 3: Calm Review Workbench + Slide-over Audit Drawer -->
+    <div v-else class="mx-auto max-w-[1180px] space-y-4">
+      <TargetSummaryCard
+        :scan-report="scanReport"
+        :target-analysis="targetAnalysis"
+        :target-mode-active="targetModeActive"
+        :effective-strength="effectiveStrength"
+        :strength-counts="strengthCounts"
+        :selected-count="stats.selected"
+        :protected-count="stats.protected"
+        :drag-active="dragActive"
+        :busy="busy"
+        @update:drag-active="emit('update:dragActive', $event)"
+        @browser-drop="emit('browser-drop', $event)"
+        @change-target="emit('change-target')"
+        @change-strength="emit('change-strength', $event)"
+        @rule-scan="emit('rule-scan')"
+      />
+
+      <Alert v-if="scanReport.warnings.length" variant="warning" class="rounded-xl py-2.5">
+        <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
+        <div class="space-y-0.5 text-xs">
+          <div class="font-medium">{{ t('扫描提示（{count} 条）', { count: scanReport.warnings.length }) }}</div>
+          <div v-for="(w, idx) in scanReport.warnings" :key="idx" class="selectable">
+            <span class="font-mono text-muted-foreground">[{{ w.layer }}]</span> {{ w.message }}
+          </div>
         </div>
-      </div>
-    </Alert>
+      </Alert>
 
-    <CleanupCompletionCard
-      v-if="removeReport && removeSummary"
-      :remove-report="removeReport"
-      :scan-report="scanReport"
-      :cleanup-plan="cleanupPlan"
-      :summary="removeSummary"
-      :result-groups="cleanupResultGroups"
-      :failed-count="failedCount"
-      :target-name="currentTargetName"
-      :target-mode-active="targetModeActive"
-      :verify-report="verifyReport"
-      :show-details="showCleanupDetails"
-      :busy="busy"
-      @update:show-details="emit('update:showCleanupDetails', $event)"
-      @retry-failed="emit('retry-failed')"
-      @verify="emit('verify')"
-      @open-safemode="emit('open-safemode')"
-      @open-immunize="emit('open-immunize')"
-      @open-watch="emit('open-watch')"
-      @open-verify="emit('open-verify')"
-      @open-backups="emit('open-backups')"
-      @restore-backup="emit('restore-backup')"
-      @new-task="emit('new-task')"
-    />
-
-    <TargetImmunizeCard
-      v-if="targetImmPreview && targetAnalysis"
-      :target-analysis="targetAnalysis"
-      :preview="targetImmPreview"
-      :preview-stale="targetImmPreviewStale"
-      :mode="targetImmMode"
-      :block-cert="targetBlockCert"
-      :state-info="immunizationStateInfo"
-      :busy="busy"
-      @update:mode="emit('update:targetImmMode', $event)"
-      @update:block-cert="emit('update:targetBlockCert', $event)"
-      @regenerate="emit('preview-target-immunize')"
-      @apply="emit('apply-target-imm')"
-      @rollback="emit('rollback-imm')"
-      @close="emit('close-target-imm')"
-    />
-
-    <FindingsToolbar
-      v-if="scanReport && !removeReport"
-      :target-mode-active="targetModeActive"
-      :effective-strength="effectiveStrength"
-      :strength-counts="strengthCounts"
-      :findings-filter="findingsFilter"
-      :findings-query="findingsQuery"
-      :has-active-filter="hasActiveFilter"
-      :show-filter-menu="showFilterMenu"
-      :stats="stats"
-      :run-uninstallers="runUninstallers"
-      :create-restore-point="createRestorePoint"
-      @change-strength="emit('change-strength', $event)"
-      @select-all="emit('select-all')"
-      @clear-selection="emit('clear-selection')"
-      @update:findings-filter="emit('update:findingsFilter', $event)"
-      @toggle-filter="emit('toggle-filter', $event)"
-      @update:findings-query="emit('update:findingsQuery', $event)"
-      @reset-filters="emit('reset-filters')"
-      @update:show-filter-menu="emit('update:showFilterMenu', $event)"
-      @update:run-uninstallers="emit('update:runUninstallers', $event)"
-      @update:create-restore-point="emit('update:createRestorePoint', $event)"
-    />
-
-    <div v-if="scanReport" class="space-y-2">
-      <div v-if="removeReport" class="text-xs font-medium text-muted-foreground">
-        {{ t('扫描记录（已完成清理，仅供核对）') }}
-      </div>
-      <div class="grid grid-cols-1 gap-4 lg:grid-cols-12" :class="removeReport && 'opacity-85'">
-        <div class="lg:col-span-8">
+      <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        <div :class="auditDrawerOpen ? 'lg:col-span-7' : 'lg:col-span-8'">
           <FindingsList
-            :groups="groupedFindings"
-            :expanded-groups="expandedGroups"
+            :findings="scanReport.findings"
+            :target-analysis="targetAnalysis"
             :selected-ids="selectedIds"
             :active-finding-id="activeFinding?.id ?? null"
-            :read-only="!!removeReport"
-            @toggle-group="emit('toggle-group', $event)"
-            @select-group="(name, select) => emit('select-group', name, select)"
+            :drawer-open="auditDrawerOpen"
+            :read-only="false"
             @toggle-finding="(finding, checked) => emit('toggle-finding', finding, checked)"
-            @select-finding="emit('select-finding', $event)"
-            @reset-filters="emit('reset-filters')"
+            @toggle-category="(items, select) => emit('toggle-category', items, select)"
+            @inspect-finding="emit('inspect-finding', $event)"
           />
         </div>
-        <div class="lg:col-span-4">
-          <EvidenceInspector :finding="activeFinding" />
+
+        <div :class="auditDrawerOpen ? 'lg:col-span-5' : 'lg:col-span-4'">
+          <EvidenceDrawer
+            v-if="auditDrawerOpen"
+            :open="auditDrawerOpen"
+            :finding="activeFinding"
+            :target-analysis="targetAnalysis"
+            :target-mode-active="targetModeActive"
+            @update:open="emit('update:auditDrawerOpen', $event)"
+          />
+          <CleanupSummaryCard
+            v-else
+            :selected-count="stats.selected"
+            :protected-count="stats.protected"
+            :has-preview="dryRunReady"
+            :run-uninstallers="runUninstallers"
+            :busy="busy"
+            @preview="emit('preview')"
+            @open-preview="emit('open-preview')"
+            @open-audit="emit('update:auditDrawerOpen', true)"
+            @toggle-uninstallers="emit('update:runUninstallers', !runUninstallers)"
+          />
         </div>
       </div>
     </div>
