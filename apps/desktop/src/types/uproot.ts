@@ -145,6 +145,34 @@ export interface RulePackSummary {
   drivers_count: number
   blocked_thumbprints_count: number
   publishers: string[]
+  exclude_patterns?: string[]
+  product_names?: string[]
+  services?: string[]
+  drivers?: string[]
+  task_patterns?: string[]
+  shortcut_ad_patterns?: string[]
+  global_excludes?: string[]
+}
+
+export interface BackupItemSummary {
+  kind: ArtifactKind
+  target: string
+  display_name: string | null
+}
+
+export interface BackupSummary {
+  manifest_id: string
+  manifest_path: string
+  backup_dir: string
+  created_at: string
+  restore_point_created: boolean
+  items_count: number
+  items: BackupItemSummary[]
+}
+
+export interface RestoreResult {
+  restored_count: number | null
+  used_uac_worker: boolean
 }
 
 export type ImmunizationMode = 'audit' | 'enforce'

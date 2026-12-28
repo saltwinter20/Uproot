@@ -1,9 +1,27 @@
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 
 export function useAppChrome() {
   const isDark = ref(false)
   const toastMsg = ref<string | null>(null)
   const errorMsg = ref<string | null>(null)
+  const elapsedSeconds = ref(0)
+  let elapsedTimer: number | null = null
+
+  function startBusyTimer() {
+    stopBusyTimer()
+    elapsedSeconds.value = 0
+    elapsedTimer = window.setInterval(() => {
+      elapsedSeconds.value += 1
+    }, 1000)
+  }
+
+  function stopBusyTimer() {
+    if (elapsedTimer !== null) {
+      window.clearInterval(elapsedTimer)
+      elapsedTimer = null
+    }
+    elapsedSeconds.value = 0
+  }
 
   function showToast(msg: string) {
     toastMsg.value = msg
@@ -43,10 +61,17 @@ export function useAppChrome() {
     applyTheme(false)
   }
 
+  onBeforeUnmount(() => {
+    stopBusyTimer()
+  })
+
   return {
     isDark,
     toastMsg,
     errorMsg,
+    elapsedSeconds,
+    startBusyTimer,
+    stopBusyTimer,
     showToast,
     toggleDark,
     initTheme,

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import type {
+  BackupSummary,
   CertInfo,
   CleanupPlan,
   Finding,
@@ -10,6 +11,7 @@ import type {
   ImmunizationStateInfo,
   LastSession,
   RemoveReport,
+  RestoreResult,
   RulePackSummary,
   SafeModePrepareResult,
   ScanReport,
@@ -248,15 +250,60 @@ export async function listRulePacks(): Promise<RulePackSummary[]> {
     {
       id: 'qihoo-360',
       name: 'Qihoo 360 Full Suite',
-      version: '0.4.1',
+      version: '0.4.3',
       description: '覆盖 360 安全卫士、浏览器、压缩、驱动大师、画报/多绘屏保、服务、驱动、计划任务与 WMI 订阅。',
       products_count: 7,
       services_count: 11,
       drivers_count: 17,
       blocked_thumbprints_count: 0,
       publishers: ['Beijing Qihu Technology', 'Qihu 360 Software', '360 Security Technology', '奇虎', '三六零'],
+      exclude_patterns: ['Autodesk', 'Microsoft Corporation', 'Xbox', 'Insta360', 'Arashi Vision'],
+      product_names: [
+        '360 安全卫士 (360 Total/Safe)',
+        '360 安全浏览器 (360SE)',
+        '360 极速浏览器 / 极速浏览器X (360Chrome)',
+        '360 压缩 (360Zip)',
+        '360 驱动大师 (360DrvMgr)',
+        '360 画报 / 多绘屏保 / 壁纸',
+        '360 软件管家 / 桌面助手 / 清理Pro / 看图',
+      ],
+      services: ['ZhuDongFangYu', '360rp', '360SafeService', '360SoftMgrService', '360seUpdateService', 'sesvc', '360HuabaoService'],
+      drivers: ['360SelfProtection', '360fsflt', '360netmon', '360qvm', '360Box64', '360AvFlt', 'HookPort'],
+      task_patterns: ['360se', '360chrome', '360safe', '360zip', '360drv', '360huabao', 'duohui'],
+      shortcut_ad_patterns: ['360.cn', '360safe.com', 'se.360.cn', 'so.com', 'hao.360', 'duohui'],
+      global_excludes: ['autodesk\\fusion 360', 'fusion360', 'xbox360', 'xbox 360', 'insta360', '\\windows\\winsxs\\'],
     },
   ]
+}
+
+export async function listBackups(): Promise<BackupSummary[]> {
+  if (isTauri()) {
+    return invoke<BackupSummary[]>('list_backups')
+  }
+  const session = readDemoSession()
+  if (!session.remove?.backup_manifest_path) return []
+  return [
+    {
+      manifest_id: 'demo-manifest-0001',
+      manifest_path: session.remove.backup_manifest_path,
+      backup_dir: 'C:\\ProgramData\\uproot\\backups\\backup-demo',
+      created_at: session.remove.created_at,
+      restore_point_created: true,
+      items_count: session.remove.outcomes.length,
+      items: session.remove.outcomes.map((o) => ({
+        kind: o.kind,
+        target: o.target,
+        display_name: o.target.split(/[\\/]/).pop() ?? o.target,
+      })),
+    },
+  ]
+}
+
+export async function relaunchAsAdmin(): Promise<boolean> {
+  if (isTauri()) {
+    return invoke<boolean>('relaunch_as_admin')
+  }
+  return false
 }
 
 export async function runScan(): Promise<ScanReport> {
@@ -725,11 +772,11 @@ export async function applyTargetImmunization(
   }
 }
 
-export async function restoreBackup(manifestPath: string): Promise<number> {
+export async function restoreBackup(manifestPath: string): Promise<RestoreResult> {
   if (isTauri()) {
-    return invoke<number>('restore_backup', { manifestPath })
+    return invoke<RestoreResult>('restore_backup', { manifestPath })
   }
-  return 1
+  return { restored_count: 1, used_uac_worker: false }
 }
 
 export async function extractCertInfo(filePath: string): Promise<CertInfo> {
@@ -798,21 +845,63 @@ export async function rollbackImmunization(statePath: string): Promise<Immunizat
   }
 }
 
-export async function collectForensicEvents(sinceMinutes: number): Promise<ForensicEvent[]> {
+export async function collectForensicEvents(
+  sinceMinutes: number,
+  profile?: TargetProfile | null,
+): Promise<ForensicEvent[]> {
   if (isTauri()) {
-    return invoke<ForensicEvent[]>('collect_forensic_events', { sinceMinutes })
+    return invoke<ForensicEvent[]>('collect_forensic_events', {
+      sinceMinutes,
+      profile: profile ?? null,
+    })
   }
   return [
     {
       timestamp: new Date().toISOString(),
       event_type: 'shortcut_created',
-      path_or_name: 'C:\\Users\\Alice\\Desktop\\360安全浏览器.lnk',
-      detail: 'Target=C:\\Users\\Alice\\AppData\\Roaming\\360se6\\Application\\360se.exe',
+      path_or_name: profile
+        ? `C:\\Users\\Alice\\Desktop\\${profile.display_name}.lnk`
+        : 'C:\\Users\\Alice\\Desktop\\360安全浏览器.lnk',
+      detail: profile
+        ? `Target=${profile.exe_paths[0] ?? 'C:\\Users\\Alice\\AppData\\Local\\RogueBox\\RogueBox.exe'}`
+        : 'Target=C:\\Users\\Alice\\AppData\\Roaming\\360se6\\Application\\360se.exe',
       actor_pid: 7732,
       actor_name: 'SomeDownloader.exe',
       actor_path: 'C:\\Users\\Alice\\Downloads\\SomeDownloader.exe',
-      actor_cmdline: 'SomeDownloader.exe --silent-bundle 360se',
+      actor_cmdline: profile
+        ? `SomeDownloader.exe --silent-bundle ${profile.display_name}`
+        : 'SomeDownloader.exe --silent-bundle 360se',
       actor_signer: 'CN=ThirdParty Downloader Co.',
+      parent_pid: 3340,
+      parent_name: 'explorer.exe',
+      suspicious_match: true,
+    },
+  ]
+}
+
+export async function monitorLiveEvents(
+  durationSecs: number,
+  profile?: TargetProfile | null,
+): Promise<ForensicEvent[]> {
+  if (isTauri()) {
+    return invoke<ForensicEvent[]>('monitor_live_events', {
+      durationSecs,
+      profile: profile ?? null,
+    })
+  }
+  return [
+    {
+      timestamp: new Date().toISOString(),
+      event_type: 'desktop_shortcut_live',
+      path_or_name: profile
+        ? `C:\\Users\\Alice\\Desktop\\${profile.display_name} 推广.url`
+        : 'C:\\Users\\Alice\\Desktop\\PromoHub.url',
+      detail: `Live monitor (${durationSecs}s demo): new desktop shortcut detected`,
+      actor_pid: 6188,
+      actor_name: 'UpdateHelper.exe',
+      actor_path: 'C:\\Users\\Alice\\AppData\\Local\\RogueBox\\UpdateHelper.exe',
+      actor_cmdline: 'UpdateHelper.exe --restore-shortcut',
+      actor_signer: null,
       parent_pid: 3340,
       parent_name: 'explorer.exe',
       suspicious_match: true,
