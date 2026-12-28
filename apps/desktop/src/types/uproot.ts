@@ -395,3 +395,19 @@ export const SOURCE_KIND_LABELS: Record<SourceCandidateKind, string> = {
   shortcut_dropper: '快捷方式写入源',
   service_updater: '更新服务',
 }
+
+export const EVIDENCE_SOURCE_LABELS: Record<string, string> = {
+  authenticode_publisher: '数字签名发布者',
+  exact_service_or_driver_name: '服务/驱动名精确匹配',
+  known_install_directory: '已知安装目录',
+  product_name_match: '产品名称匹配',
+  shortcut_target_match: '快捷方式目标匹配',
+  shortcut_ad_url_match: '推广快捷方式域名匹配',
+  cache_installer_filename: '缓存安装包文件名',
+  wmi_action_match: 'WMI 订阅动作匹配',
+  task_action_match: '计划任务动作匹配',
+  run_value_match: '注册表自启项匹配',
+  com_extension_match: 'COM/Shell 扩展匹配',
+  user_profile_guard: '浏览器个人资料保护',
+  global_exclusion: '全局防误报排除',
+}
