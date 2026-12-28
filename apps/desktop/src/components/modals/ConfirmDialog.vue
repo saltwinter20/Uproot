@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import { computed, toRef } from 'vue'
 import { AlertTriangle, RefreshCw } from 'lucide-vue-next'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
+import { useModalA11y } from '@/composables/useModalA11y'
 import { t } from '@/lib/i18n'
 import type { ConfirmDialogState } from '@/types/view'
 
-defineProps<{
+const props = defineProps<{
   dialog: ConfirmDialogState | null
   busy: boolean
 }>()
@@ -14,11 +16,25 @@ const emit = defineEmits<{
   cancel: []
   confirm: []
 }>()
+
+const isOpen = computed(() => props.dialog !== null)
+useModalA11y(isOpen, toRef(props, 'busy'), () => emit('cancel'))
+
+function handleBackdrop() {
+  if (!props.busy) emit('cancel')
+}
 </script>
 
 <template>
   <Transition name="modal-fade">
-    <div v-if="dialog" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div
+      v-if="dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="dialog.title"
+      class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      @click.self="handleBackdrop"
+    >
       <Card class="modal-panel w-full max-w-lg space-y-5 p-6 shadow-[0_16px_48px_rgba(0,0,0,0.22)]">
         <div class="flex items-start gap-3">
           <div
