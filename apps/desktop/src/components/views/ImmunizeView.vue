@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { AlertTriangle, ChevronDown, FolderOpen, RotateCcw, ShieldCheck } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
+import Collapsible from '@/components/ui/Collapsible.vue'
+import ScrollArea from '@/components/ui/ScrollArea.vue'
+import SegmentedTabs, { type SegmentedTabItem } from '@/components/ui/SegmentedTabs.vue'
+import Select, { type SelectOption } from '@/components/ui/Select.vue'
 import { eventInputValue } from '@/lib/events'
 import { t } from '@/lib/i18n'
 import type {
@@ -17,7 +21,7 @@ import type {
   TargetAnalysis,
 } from '@/types/uproot'
 
-defineProps<{
+const props = defineProps<{
   rulePacks: RulePackSummary[]
   rulePackId: string
   mode: ImmunizationMode
@@ -51,13 +55,30 @@ const emit = defineEmits<{
 const showAdvanced = ref(false)
 const showXml = ref(false)
 
+const packOptions = computed<SelectOption[]>(() =>
+  props.rulePacks.map((pack) => ({
+    value: pack.id,
+    label: pack.name,
+    meta: `${pack.id} · v${pack.version}`,
+  })),
+)
+
+const modeItems = computed<SegmentedTabItem[]>(() => [
+  { value: 'audit', label: t('先观察记录（推荐）') },
+  { value: 'enforce', label: t('直接拦截启动'), danger: true },
+])
+
 function modeLabel(mode: ImmunizationMode): string {
   return mode === 'enforce' ? t('强制 (Enforce)') : t('审计 (Audit)')
+}
+
+function handleModeChange(val: string) {
+  if (val === 'audit' || val === 'enforce') emit('update:mode', val)
 }
 </script>
 
 <template>
-  <Card class="space-y-5 p-6">
+  <Card class="space-y-5 rounded-2xl p-6">
     <div class="space-y-1">
       <h2 class="text-base font-semibold text-foreground">{{ t('防复活策略（阻止再次启动/安装）') }}</h2>
       <p class="max-w-3xl text-sm text-muted-foreground">
@@ -112,40 +133,26 @@ function modeLabel(mode: ImmunizationMode): string {
       </Button>
     </div>
 
-    <div v-if="rulePacks.length > 0" class="space-y-2 text-sm">
+    <div v-if="rulePacks.length > 0" class="max-w-md space-y-2 text-sm">
       <label class="block text-xs font-medium text-secondary-foreground">{{ t('按规则包生成') }}</label>
-      <select
-        :value="rulePackId"
-        @change="emit('update:rulePackId', eventInputValue($event))"
-        class="h-9 w-full max-w-md rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring"
-      >
-        <option v-for="pack in rulePacks" :key="pack.id" :value="pack.id">
-          {{ pack.name }} ({{ pack.id }} · v{{ pack.version }})
-        </option>
-      </select>
+      <Select
+        :model-value="rulePackId"
+        :options="packOptions"
+        :placeholder="t('请选择规则包')"
+        :disabled="busy"
+        @update:model-value="emit('update:rulePackId', $event)"
+      />
     </div>
 
     <div class="grid gap-5 sm:grid-cols-2">
       <div class="space-y-2">
         <label class="block text-xs font-medium text-secondary-foreground">{{ t('执行模式') }}</label>
-        <div class="inline-flex flex-wrap rounded-lg border bg-muted/60 p-1">
-          <button
-            type="button"
-            class="h-8 cursor-pointer rounded-md px-3 text-xs font-medium transition-[background-color,color] duration-150"
-            :class="mode === 'audit' ? 'surface-raised bg-card text-foreground shadow-[0_1px_2px_rgba(17,24,39,0.06)] dark:shadow-none' : 'text-muted-foreground hover:text-foreground'"
-            @click="emit('update:mode', 'audit')"
-          >
-            {{ t('只记录不拦截（推荐先试）') }}
-          </button>
-          <button
-            type="button"
-            class="h-8 cursor-pointer rounded-md px-3 text-xs font-medium transition-[background-color,color] duration-150"
-            :class="mode === 'enforce' ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:text-foreground'"
-            @click="emit('update:mode', 'enforce')"
-          >
-            {{ t('直接阻止启动（请先试审计）') }}
-          </button>
-        </div>
+        <SegmentedTabs
+          :model-value="mode"
+          :items="modeItems"
+          layout-id="immunize-mode"
+          @update:model-value="handleModeChange"
+        />
       </div>
 
       <div class="space-y-2">
@@ -168,48 +175,51 @@ function modeLabel(mode: ImmunizationMode): string {
       <span>{{ t('当前未处于「只记录」模式的防护可能拦截同发布者软件，操作前请仔细核对。') }}</span>
     </Alert>
 
-    <!-- Collapsible advanced cert thumbprint & XML tools -->
-    <div class="rounded-lg border bg-muted/25">
-      <button
-        type="button"
-        class="flex w-full cursor-pointer items-center justify-between px-4 py-3 text-left text-xs font-medium text-secondary-foreground hover:text-foreground"
-        @click="showAdvanced = !showAdvanced"
-      >
-        <span>{{ t('高级选项：策略 XML 与证书黑名单') }}</span>
-        <ChevronDown class="h-4 w-4 transition-transform" :class="showAdvanced && 'rotate-180'" />
-      </button>
-      <div v-if="showAdvanced" class="space-y-4 border-t px-4 py-4">
-        <div class="space-y-2">
-          <label class="block text-xs font-medium text-secondary-foreground">{{ t('从真实已签名样本提取证书指纹') }}</label>
-          <div class="flex flex-wrap gap-2 sm:flex-nowrap">
-            <input
-              :value="certFilePath"
-              @input="emit('update:certFilePath', eventInputValue($event))"
-              type="text"
-              :placeholder="t('例如 C:\\Downloads\\360se_setup.exe')"
-              class="h-9 flex-1 rounded-lg border border-input bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground selectable focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring"
+    <!-- Collapsible advanced cert thumbprint & XML tools (reka-ui Collapsible + motion-v) -->
+    <div class="overflow-hidden rounded-lg border bg-muted/25">
+      <Collapsible :open="showAdvanced" @update:open="showAdvanced = $event">
+        <template #trigger>
+          <button
+            type="button"
+            class="flex w-full cursor-pointer items-center justify-between px-4 py-3 text-left text-xs font-medium text-secondary-foreground transition-colors hover:text-foreground"
+          >
+            <span>{{ t('高级技术选项（策略 XML 与证书黑名单）') }}</span>
+            <ChevronDown class="h-4 w-4 transition-transform duration-150" :class="showAdvanced && 'rotate-180'" />
+          </button>
+        </template>
+        <div class="space-y-4 border-t px-4 py-4">
+          <div class="space-y-2">
+            <label class="block text-xs font-medium text-secondary-foreground">{{ t('从真实已签名样本提取证书指纹') }}</label>
+            <div class="flex flex-wrap gap-2 sm:flex-nowrap">
+              <input
+                :value="certFilePath"
+                @input="emit('update:certFilePath', eventInputValue($event))"
+                type="text"
+                :placeholder="t('例如 C:\\Downloads\\360se_setup.exe')"
+                class="h-9 flex-1 rounded-lg border border-input bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground selectable focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+              <Button variant="outline" :disabled="busy" @click="emit('browse-cert')">
+                <FolderOpen class="h-4 w-4 stroke-[1.6]" />
+                {{ t('浏览文件') }}
+              </Button>
+              <Button variant="secondary" :disabled="busy" @click="emit('extract-cert')">{{ t('提取指纹') }}</Button>
+            </div>
+            <div v-if="extractedCert" class="pt-1 font-mono text-xs text-muted-foreground selectable">
+              Subject: {{ extractedCert.subject }} | Thumbprint: {{ extractedCert.thumbprint }}
+            </div>
+          </div>
+          <div class="space-y-2">
+            <label class="block text-xs font-medium text-secondary-foreground">{{ t('已核验的证书指纹（SHA-1 / SHA-256，可选，逗号或换行分隔）') }}</label>
+            <textarea
+              :value="thumbprints"
+              @input="emit('update:thumbprints', eventInputValue($event))"
+              rows="2"
+              :placeholder="t('留空则不生成证书黑名单；仅填入你从真实签名文件提取并核验过的指纹')"
+              class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground selectable focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring"
             />
-            <Button variant="outline" :disabled="busy" @click="emit('browse-cert')">
-              <FolderOpen class="h-4 w-4 stroke-[1.6]" />
-              {{ t('浏览文件') }}
-            </Button>
-            <Button variant="secondary" :disabled="busy" @click="emit('extract-cert')">{{ t('提取指纹') }}</Button>
-          </div>
-          <div v-if="extractedCert" class="pt-1 font-mono text-xs text-muted-foreground selectable">
-            Subject: {{ extractedCert.subject }} | Thumbprint: {{ extractedCert.thumbprint }}
           </div>
         </div>
-        <div class="space-y-2">
-          <label class="block text-xs font-medium text-secondary-foreground">{{ t('已核验的证书指纹（SHA-1 / SHA-256，可选，逗号或换行分隔）') }}</label>
-          <textarea
-            :value="thumbprints"
-            @input="emit('update:thumbprints', eventInputValue($event))"
-            rows="2"
-            :placeholder="t('留空则不生成证书黑名单；仅填入你从真实签名文件提取并核验过的指纹')"
-            class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground selectable focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring"
-          />
-        </div>
-      </div>
+      </Collapsible>
     </div>
 
     <Alert v-if="preview && previewStale" variant="warning">
@@ -229,19 +239,29 @@ function modeLabel(mode: ImmunizationMode): string {
         </Button>
       </div>
       <Button v-if="preview" variant="ghost" size="sm" @click="showXml = !showXml">
-        {{ showXml ? t('隐藏 XML') : t('查看 XML') }}
+        <span>{{ showXml ? t('隐藏 XML') : t('查看 XML') }}</span>
+        <ChevronDown class="h-3.5 w-3.5 transition-transform duration-150" :class="showXml && 'rotate-180'" />
       </Button>
     </div>
 
-    <div v-if="preview && showXml" class="space-y-3">
-      <div v-if="preview.applocker_xml" class="space-y-2">
-        <div class="text-xs font-medium text-muted-foreground">{{ t('AppLocker Policy XML') }}</div>
-        <pre class="max-h-56 overflow-auto rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.applocker_xml }}</pre>
+    <Collapsible v-if="preview" :open="showXml" @update:open="showXml = $event">
+      <template #trigger>
+        <div class="hidden" aria-hidden="true" />
+      </template>
+      <div class="space-y-3 pt-1">
+        <div v-if="preview.applocker_xml" class="space-y-2">
+          <div class="text-xs font-medium text-muted-foreground">{{ t('AppLocker Policy XML') }}</div>
+          <ScrollArea horizontal viewport-class="max-h-56">
+            <pre class="rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.applocker_xml }}</pre>
+          </ScrollArea>
+        </div>
+        <div v-if="preview.wdac_xml" class="space-y-2">
+          <div class="text-xs font-medium text-muted-foreground">{{ t('WDAC Supplemental Policy XML') }}</div>
+          <ScrollArea horizontal viewport-class="max-h-56">
+            <pre class="rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.wdac_xml }}</pre>
+          </ScrollArea>
+        </div>
       </div>
-      <div v-if="preview.wdac_xml" class="space-y-2">
-        <div class="text-xs font-medium text-muted-foreground">{{ t('WDAC Supplemental Policy XML') }}</div>
-        <pre class="max-h-56 overflow-auto rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.wdac_xml }}</pre>
-      </div>
-    </div>
+    </Collapsible>
   </Card>
 </template>

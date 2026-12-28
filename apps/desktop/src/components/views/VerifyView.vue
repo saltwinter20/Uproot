@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { LayoutGroup, Motion } from 'motion-v'
 import { Activity, AlertTriangle, ArrowLeft, CheckCircle2, RefreshCw, ShieldAlert } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import { localizeOutcomeMessage, t } from '@/lib/i18n'
+import { MOTION_SPRING_SNAPPY } from '@/lib/motion'
 import { computeVerifyStats } from '@/lib/workbench'
 import {
   ARTIFACT_KIND_LABELS,
@@ -35,6 +37,14 @@ const filter = ref<VerifyFilter>('all')
 
 const stats = computed(() => computeVerifyStats(props.verifyReport))
 
+const counterItems = computed<{ key: VerifyFilter; label: string; count: number; tone: string }[]>(() => [
+  { key: 'all', label: t('总计'), count: stats.value.total, tone: 'text-foreground' },
+  { key: 'removed', label: t('已清除'), count: stats.value.removed, tone: 'text-success' },
+  { key: 'still_present', label: t('仍然存在'), count: stats.value.stillPresent, tone: 'text-destructive' },
+  { key: 'newly_appeared', label: t('新出现/复活'), count: stats.value.newlyAppeared, tone: 'text-destructive' },
+  { key: 'protected_kept', label: t('受保护保留'), count: stats.value.protectedKept, tone: 'text-foreground' },
+])
+
 const filteredEntries = computed(() => {
   const entries = props.verifyReport?.entries ?? []
   if (filter.value === 'all') return entries
@@ -46,10 +56,15 @@ function verifyStatusVariant(st: VerifyStatus): 'success' | 'destructive' | 'war
   if (st === 'unverified') return 'warning'
   return 'destructive'
 }
+
+function toggleCounterFilter(key: VerifyFilter) {
+  if (key === 'all') filter.value = 'all'
+  else filter.value = filter.value === key ? 'all' : key
+}
 </script>
 
 <template>
-  <Card class="space-y-4 p-6">
+  <Card class="mx-auto max-w-[960px] space-y-4 rounded-2xl p-6">
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0 flex-1 space-y-1">
         <div class="flex flex-wrap items-center gap-2">
@@ -99,54 +114,28 @@ function verifyStatusVariant(st: VerifyStatus): 'success' | 'destructive' | 'war
         </div>
       </Alert>
 
-      <!-- Filterable summary counters -->
-      <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        <button
-          type="button"
-          class="cursor-pointer rounded-lg border px-3 py-2 text-left transition-colors"
-          :class="filter === 'all' ? 'border-brand bg-brand-soft' : 'bg-muted/30 hover:bg-muted/60'"
-          @click="filter = 'all'"
-        >
-          <div class="text-xs text-muted-foreground">{{ t('总计') }}</div>
-          <div class="font-mono text-lg font-medium text-foreground tabular-nums">{{ stats.total }}</div>
-        </button>
-        <button
-          type="button"
-          class="cursor-pointer rounded-lg border px-3 py-2 text-left transition-colors"
-          :class="filter === 'removed' ? 'border-success bg-success/10' : 'bg-muted/30 hover:bg-muted/60'"
-          @click="filter = filter === 'removed' ? 'all' : 'removed'"
-        >
-          <div class="text-xs text-muted-foreground">{{ t('已清除') }}</div>
-          <div class="font-mono text-lg font-medium text-success tabular-nums">{{ stats.removed }}</div>
-        </button>
-        <button
-          type="button"
-          class="cursor-pointer rounded-lg border px-3 py-2 text-left transition-colors"
-          :class="filter === 'still_present' ? 'border-destructive bg-destructive/10' : 'bg-muted/30 hover:bg-muted/60'"
-          @click="filter = filter === 'still_present' ? 'all' : 'still_present'"
-        >
-          <div class="text-xs text-muted-foreground">{{ t('仍然存在') }}</div>
-          <div class="font-mono text-lg font-medium text-destructive tabular-nums">{{ stats.stillPresent }}</div>
-        </button>
-        <button
-          type="button"
-          class="cursor-pointer rounded-lg border px-3 py-2 text-left transition-colors"
-          :class="filter === 'newly_appeared' ? 'border-destructive bg-destructive/10' : 'bg-muted/30 hover:bg-muted/60'"
-          @click="filter = filter === 'newly_appeared' ? 'all' : 'newly_appeared'"
-        >
-          <div class="text-xs text-muted-foreground">{{ t('新出现/复活') }}</div>
-          <div class="font-mono text-lg font-medium text-destructive tabular-nums">{{ stats.newlyAppeared }}</div>
-        </button>
-        <button
-          type="button"
-          class="cursor-pointer rounded-lg border px-3 py-2 text-left transition-colors"
-          :class="filter === 'protected_kept' ? 'border-success bg-success/10' : 'bg-muted/30 hover:bg-muted/60'"
-          @click="filter = filter === 'protected_kept' ? 'all' : 'protected_kept'"
-        >
-          <div class="text-xs text-muted-foreground">{{ t('受保护保留') }}</div>
-          <div class="font-mono text-lg font-medium text-foreground tabular-nums">{{ stats.protectedKept }}</div>
-        </button>
-      </div>
+      <!-- Filterable summary counters with shared layout-id underline -->
+      <LayoutGroup id="verify-counters">
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <button
+            v-for="item in counterItems"
+            :key="item.key"
+            type="button"
+            class="relative cursor-pointer overflow-hidden rounded-lg border bg-muted/30 px-3 py-2 text-left transition-colors hover:bg-muted/60"
+            :class="filter === item.key && 'border-brand/50 bg-brand-soft/60'"
+            @click="toggleCounterFilter(item.key)"
+          >
+            <Motion
+              v-if="filter === item.key"
+              layout-id="verify-counter-active"
+              :transition="MOTION_SPRING_SNAPPY"
+              class="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-brand"
+            />
+            <div class="text-xs text-muted-foreground">{{ item.label }}</div>
+            <div class="font-mono text-lg font-medium tabular-nums" :class="item.tone">{{ item.count }}</div>
+          </button>
+        </div>
+      </LayoutGroup>
 
       <Alert v-if="verifyReport.warnings?.length" variant="warning">
         <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />

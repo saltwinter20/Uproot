@@ -4,6 +4,7 @@ import { Archive, ChevronDown, RefreshCw, RotateCcw } from 'lucide-vue-next'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
+import Collapsible from '@/components/ui/Collapsible.vue'
 import { t } from '@/lib/i18n'
 import { ARTIFACT_KIND_LABELS, type BackupSummary } from '@/types/uproot'
 
@@ -20,10 +21,10 @@ const emit = defineEmits<{
 
 const expandedIds = ref<Set<string>>(new Set())
 
-function toggleExpand(id: string) {
+function setExpanded(id: string, open: boolean) {
   const next = new Set(expandedIds.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
+  if (open) next.add(id)
+  else next.delete(id)
   expandedIds.value = next
 }
 
@@ -35,7 +36,7 @@ function formatDate(iso: string): string {
 </script>
 
 <template>
-  <Card class="space-y-4 p-6">
+  <Card class="mx-auto max-w-[960px] space-y-5 rounded-2xl p-6">
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div class="space-y-1">
         <h2 class="text-base font-semibold text-foreground">{{ t('所有已保存的清理备份') }}</h2>
@@ -78,10 +79,10 @@ function formatDate(iso: string): string {
             <div class="truncate font-mono text-xs text-muted-foreground selectable">{{ b.manifest_path }}</div>
           </div>
           <div class="flex shrink-0 items-center gap-2">
-            <Button variant="ghost" size="sm" @click="toggleExpand(b.manifest_id)">
+            <Button variant="ghost" size="sm" @click="setExpanded(b.manifest_id, !expandedIds.has(b.manifest_id))">
               <span>{{ expandedIds.has(b.manifest_id) ? t('收起备份项') : t('查看备份项 ({count})', { count: b.items_count }) }}</span>
               <ChevronDown
-                class="h-3.5 w-3.5 transition-transform"
+                class="h-3.5 w-3.5 transition-transform duration-150"
                 :class="expandedIds.has(b.manifest_id) && 'rotate-180'"
               />
             </Button>
@@ -92,8 +93,14 @@ function formatDate(iso: string): string {
           </div>
         </div>
 
-        <div class="accordion" :data-open="expandedIds.has(b.manifest_id)">
-          <div class="accordion-inner divide-y border-t bg-muted/25">
+        <Collapsible
+          :open="expandedIds.has(b.manifest_id)"
+          @update:open="(open) => setExpanded(b.manifest_id, open)"
+        >
+          <template #trigger>
+            <div class="hidden" aria-hidden="true" />
+          </template>
+          <div class="divide-y border-t bg-muted/25">
             <div v-if="!b.items.length" class="px-4 py-3 text-xs text-muted-foreground">{{ t('未找到匹配项。') }}</div>
             <div v-for="(item, idx) in b.items" :key="idx" class="flex items-center justify-between gap-3 px-4 py-2 text-xs">
               <div class="min-w-0 flex-1 space-y-0.5">
@@ -103,7 +110,7 @@ function formatDate(iso: string): string {
               <Badge variant="outline">{{ t(ARTIFACT_KIND_LABELS[item.kind]) }}</Badge>
             </div>
           </div>
-        </div>
+        </Collapsible>
       </div>
     </div>
   </Card>

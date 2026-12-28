@@ -4,6 +4,7 @@ import { ChevronDown, ScanSearch } from 'lucide-vue-next'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
+import Collapsible from '@/components/ui/Collapsible.vue'
 import SafeModeView from '@/components/views/SafeModeView.vue'
 import { t } from '@/lib/i18n'
 import type { Finding, RulePackSummary } from '@/types/uproot'
@@ -25,16 +26,16 @@ const emit = defineEmits<{
 
 const expandedIds = ref<Set<string>>(new Set())
 
-function togglePack(id: string) {
+function setExpanded(id: string, open: boolean) {
   const next = new Set(expandedIds.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
+  if (open) next.add(id)
+  else next.delete(id)
   expandedIds.value = next
 }
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="mx-auto max-w-[960px] space-y-5">
     <div class="space-y-1">
       <h2 class="text-base font-semibold text-foreground">{{ t('内置与可扩展规则包') }}</h2>
       <p class="text-xs text-muted-foreground">{{ t('规则包扫描为完全只读操作，不会修改任何文件、注册表或服务。浏览器书签与个人资料默认受保护。') }}</p>
@@ -81,20 +82,23 @@ function togglePack(id: string) {
           </div>
         </div>
 
-        <button
-          type="button"
-          class="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-secondary-foreground hover:text-foreground"
-          @click="togglePack(pack.id)"
+        <Collapsible
+          :open="expandedIds.has(pack.id)"
+          @update:open="(open) => setExpanded(pack.id, open)"
         >
-          <span>{{ expandedIds.has(pack.id) ? t('收起规则详情') : t('展开规则与防误报清单') }}</span>
-          <ChevronDown
-            class="h-3.5 w-3.5 transition-transform"
-            :class="expandedIds.has(pack.id) && 'rotate-180'"
-          />
-        </button>
-
-        <div class="accordion" :data-open="expandedIds.has(pack.id)">
-          <div class="accordion-inner space-y-3 border-t pt-3 text-xs">
+          <template #trigger>
+            <button
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-secondary-foreground transition-colors hover:text-foreground"
+            >
+              <span>{{ expandedIds.has(pack.id) ? t('收起规则详情') : t('展开规则与防误报清单') }}</span>
+              <ChevronDown
+                class="h-3.5 w-3.5 transition-transform duration-150"
+                :class="expandedIds.has(pack.id) && 'rotate-180'"
+              />
+            </button>
+          </template>
+          <div class="mt-3 space-y-3 border-t pt-3 text-xs">
             <div v-if="pack.product_names?.length" class="space-y-1.5">
               <div class="font-medium text-muted-foreground">{{ t('覆盖产品') }}</div>
               <div class="flex flex-wrap gap-1.5">
@@ -126,7 +130,7 @@ function togglePack(id: string) {
               <div class="font-mono text-secondary-foreground selectable">{{ pack.shortcut_ad_patterns.join(', ') }}</div>
             </div>
           </div>
-        </div>
+        </Collapsible>
       </Card>
     </div>
 

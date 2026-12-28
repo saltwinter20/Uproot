@@ -4,8 +4,9 @@ import { Activity, Eye, ScanSearch } from 'lucide-vue-next'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
-import Checkbox from '@/components/ui/Checkbox.vue'
-import { eventNumberValue } from '@/lib/events'
+import SegmentedTabs, { type SegmentedTabItem } from '@/components/ui/SegmentedTabs.vue'
+import Select, { type SelectOption } from '@/components/ui/Select.vue'
+import Switch from '@/components/ui/Switch.vue'
 import { t } from '@/lib/i18n'
 import type { ForensicEvent } from '@/types/uproot'
 
@@ -27,15 +28,52 @@ const emit = defineEmits<{
   'analyze-actor': [path: string]
 }>()
 
-const suspiciousOnly = ref(false)
+const filterMode = ref<'all' | 'suspicious'>('all')
+
+const sinceOptions = computed<SelectOption[]>(() => [
+  { value: '60', label: t('最近 1 小时') },
+  { value: '1440', label: t('最近 24 小时') },
+  { value: '10080', label: t('最近 7 天') },
+])
+
+const watchOptions = computed<SelectOption[]>(() => [
+  { value: '30', label: t('盯防 30 秒') },
+  { value: '60', label: t('盯防 60 秒') },
+  { value: '120', label: t('盯防 120 秒') },
+])
+
+const filterItems = computed<SegmentedTabItem[]>(() => [
+  { value: 'all', label: t('全部'), count: props.events.length },
+  {
+    value: 'suspicious',
+    label: t('仅看可疑'),
+    count: props.events.filter((e) => e.suspicious_match).length,
+  },
+])
 
 const filteredEvents = computed(() =>
-  suspiciousOnly.value ? props.events.filter((e) => e.suspicious_match) : props.events,
+  filterMode.value === 'suspicious'
+    ? props.events.filter((e) => e.suspicious_match)
+    : props.events,
 )
+
+function handleSinceChange(val: string) {
+  const n = Number(val)
+  if (Number.isFinite(n)) emit('update:sinceMinutes', n)
+}
+
+function handleWatchChange(val: string) {
+  const n = Number(val)
+  if (Number.isFinite(n)) emit('update:watchDurationSecs', n)
+}
+
+function handleFilterChange(val: string) {
+  if (val === 'all' || val === 'suspicious') filterMode.value = val
+}
 </script>
 
 <template>
-  <Card class="space-y-4 p-6">
+  <Card class="space-y-4 rounded-2xl p-6">
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0 flex-1 space-y-1">
         <h2 class="text-base font-semibold text-foreground">{{ t('变更溯源与实时监测') }}</h2>
@@ -45,9 +83,9 @@ const filteredEvents = computed(() =>
       </div>
       <label
         v-if="targetName"
-        class="flex cursor-pointer items-center gap-2 rounded-lg border bg-muted/40 px-3 py-1.5 text-xs text-foreground"
+        class="flex cursor-pointer items-center gap-2.5 rounded-lg border bg-muted/40 px-3 py-1.5 text-xs text-foreground"
       >
-        <Checkbox
+        <Switch
           :model-value="matchCurrentTarget"
           @update:model-value="(v) => emit('update:matchCurrentTarget', v)"
         />
@@ -58,17 +96,15 @@ const filteredEvents = computed(() =>
     <div class="grid gap-3 md:grid-cols-2">
       <!-- Historical log search -->
       <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/25 p-4">
-        <div class="space-y-0.5">
+        <div class="min-w-[150px] space-y-1.5">
           <div class="text-xs font-semibold text-foreground">{{ t('历史日志检索') }}</div>
-          <select
-            :value="sinceMinutes"
-            @change="emit('update:sinceMinutes', eventNumberValue($event, sinceMinutes))"
-            class="mt-1 h-8 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring"
-          >
-            <option :value="60">{{ t('最近 1 小时') }}</option>
-            <option :value="1440">{{ t('最近 24 小时') }}</option>
-            <option :value="10080">{{ t('最近 7 天') }}</option>
-          </select>
+          <Select
+            :model-value="String(sinceMinutes)"
+            :options="sinceOptions"
+            :disabled="busy"
+            trigger-class="h-8 w-40"
+            @update:model-value="handleSinceChange"
+          />
         </div>
         <Button :disabled="busy" @click="emit('search')">
           <Activity class="h-4 w-4 stroke-[1.6]" />
@@ -78,17 +114,15 @@ const filteredEvents = computed(() =>
 
       <!-- Live desktop & process watch -->
       <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/25 p-4">
-        <div class="space-y-0.5">
+        <div class="min-w-[150px] space-y-1.5">
           <div class="text-xs font-semibold text-foreground">{{ t('实时盯防') }}</div>
-          <select
-            :value="watchDurationSecs"
-            @change="emit('update:watchDurationSecs', eventNumberValue($event, watchDurationSecs))"
-            class="mt-1 h-8 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring"
-          >
-            <option :value="30">{{ t('盯防 30 秒') }}</option>
-            <option :value="60">{{ t('盯防 60 秒') }}</option>
-            <option :value="120">{{ t('盯防 120 秒') }}</option>
-          </select>
+          <Select
+            :model-value="String(watchDurationSecs)"
+            :options="watchOptions"
+            :disabled="busy"
+            trigger-class="h-8 w-40"
+            @update:model-value="handleWatchChange"
+          />
         </div>
         <Button variant="outline" :disabled="busy" @click="emit('live-watch')">
           <Eye class="h-4 w-4 stroke-[1.6]" />
@@ -99,20 +133,13 @@ const filteredEvents = computed(() =>
 
     <div v-if="events.length" class="space-y-3">
       <div class="flex items-center justify-between gap-2 text-xs">
-        <div class="inline-flex rounded-lg border bg-muted/60 p-0.5">
-          <button
-            type="button"
-            class="h-7 cursor-pointer rounded-md px-3 font-medium"
-            :class="!suspiciousOnly ? 'surface-raised bg-card text-foreground' : 'text-muted-foreground hover:text-foreground'"
-            @click="suspiciousOnly = false"
-          >{{ t('全部') }} ({{ events.length }})</button>
-          <button
-            type="button"
-            class="h-7 cursor-pointer rounded-md px-3 font-medium"
-            :class="suspiciousOnly ? 'surface-raised bg-card text-destructive' : 'text-muted-foreground hover:text-foreground'"
-            @click="suspiciousOnly = true"
-          >{{ t('仅看可疑') }} ({{ events.filter((e) => e.suspicious_match).length }})</button>
-        </div>
+        <SegmentedTabs
+          :model-value="filterMode"
+          :items="filterItems"
+          layout-id="watch-event-filter"
+          size="sm"
+          @update:model-value="handleFilterChange"
+        />
       </div>
 
       <div v-for="(ev, idx) in filteredEvents" :key="idx" class="space-y-2 rounded-lg border bg-muted/30 p-4 text-xs">
