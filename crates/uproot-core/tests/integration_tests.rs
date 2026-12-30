@@ -492,6 +492,40 @@ cache_installer_regexes = ["^acme.*setup\\.exe$"]
 }
 
 #[test]
+fn same_name_outside_target_is_not_removable() {
+    let adapter = MockSystemAdapter::rogue_demo_environment();
+    {
+        let mut snap = adapter.snapshot.borrow_mut();
+        let mut unrelated = snap.services[0].clone();
+        unrelated.name = "OtherSvc".into();
+        unrelated.path_name =
+            Some(r"C:\Users\Alice\AppData\Local\RogueBoxOther\RogueBox.exe".into());
+        snap.services.push(unrelated);
+        let mut unknown = snap.processes[0].clone();
+        unknown.pid = 123;
+        unknown.executable_path = None;
+        snap.processes.push(unknown);
+    }
+    let analysis = analyze_target(
+        &adapter,
+        TargetSeed::Path {
+            path: r"C:\Users\Alice\AppData\Local\RogueBox\RogueBox.exe".into(),
+        },
+    )
+    .unwrap();
+    let eligible = |target: &str| {
+        analysis
+            .report
+            .findings
+            .iter()
+            .any(|f| f.target == target && f.removable)
+    };
+    assert!(eligible("RogueBoxSvc"));
+    assert!(!eligible("OtherSvc"));
+    assert!(!eligible("123:RogueBox.exe"));
+}
+
+#[test]
 fn test_generic_target_analysis_for_unknown_rogue_software() {
     let adapter = MockSystemAdapter::rogue_demo_environment();
     let seed = TargetSeed::Shortcut {

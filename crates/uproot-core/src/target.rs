@@ -223,6 +223,13 @@ fn tokens_from(corpus: &str) -> Vec<String> {
         "users",
         "windows",
         "system32",
+        "svchost",
+        "lsass",
+        "winlogon",
+        "csrss",
+        "smss",
+        "services",
+        "spoolsv",
         "programdata",
         "desktop",
         "downloads",
@@ -919,14 +926,18 @@ fn collect_target_findings(
     };
     let strong_text = |text: &str| -> bool {
         let low = text.to_lowercase().replace('/', "\\");
-        if let Some(root) = &root_low {
-            if low.contains(root.as_str()) {
-                return true;
-            }
-        }
-        exe_names
-            .iter()
-            .any(|n| !n.is_empty() && low.contains(n.as_str()))
+        // A shared filename or directory prefix is not proof of ownership.
+        // Require the actual directory boundary or a complete executable path.
+        root_low
+            .as_ref()
+            .is_some_and(|root| low.contains(&format!("{root}\\")))
+            || exe_paths.iter().any(|exe| {
+                !exe.is_empty()
+                    && low.match_indices(exe).any(|(start, _)| {
+                        let rest = &low[start + exe.len()..];
+                        rest.is_empty() || rest.starts_with(['"', '\'', ' ', '\t', ','])
+                    })
+            })
     };
     let token_in = |text: &str| -> bool {
         let low = text.to_lowercase();
@@ -1032,7 +1043,7 @@ fn collect_target_findings(
             ev.push(Evidence {
                 source: EvidenceSource::ProductNameMatch,
                 detail: format!("进程名匹配目标: {}", proc_rec.name),
-                weight: 50,
+                weight: 25,
             });
         } else if exe_names
             .iter()
