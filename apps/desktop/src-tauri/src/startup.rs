@@ -96,7 +96,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn startup_extracts_only_local_executables() {
+    fn startup_extracts_only_local_executables() -> Result<(), String> {
         assert_eq!(
             executable(r#""C:\工具\Some App.EXE" --launch private"#),
             Some(r"C:\工具\Some App.EXE")
@@ -111,13 +111,22 @@ mod tests {
 
         let adapter = uproot_core::platform::mock::MockSystemAdapter::rogue_demo_environment();
         let mut snapshot = adapter.snapshot.borrow_mut();
-        snapshot.scheduled_tasks[0].state = "Disabled".into();
-        snapshot.run_keys[0].hive_key = r"HKCU\RunOnce".into();
+        snapshot
+            .scheduled_tasks
+            .first_mut()
+            .ok_or("no scheduled task")?
+            .state = "Disabled".into();
+        snapshot
+            .run_keys
+            .first_mut()
+            .ok_or("no startup record")?
+            .hive_key = r"HKCU\RunOnce".into();
         let entries = collect(&snapshot);
         assert!(entries.iter().any(|e| e.kind == LaunchKind::Folder));
         assert!(entries.iter().any(|e| e.kind == LaunchKind::Service));
         assert!(!entries
             .iter()
             .any(|e| matches!(e.kind, LaunchKind::Run | LaunchKind::Task)));
+        Ok(())
     }
 }

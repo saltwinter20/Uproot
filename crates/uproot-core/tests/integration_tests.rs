@@ -496,12 +496,12 @@ fn same_name_outside_target_is_not_removable() {
     let adapter = MockSystemAdapter::rogue_demo_environment();
     {
         let mut snap = adapter.snapshot.borrow_mut();
-        let mut unrelated = snap.services[0].clone();
+        let mut unrelated = snap.services.first().unwrap().clone();
         unrelated.name = "OtherSvc".into();
         unrelated.path_name =
             Some(r"C:\Users\Alice\AppData\Local\RogueBoxOther\RogueBox.exe".into());
         snap.services.push(unrelated);
-        let mut unknown = snap.processes[0].clone();
+        let mut unknown = snap.processes.first().unwrap().clone();
         unknown.pid = 123;
         unknown.executable_path = None;
         snap.processes.push(unknown);
