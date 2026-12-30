@@ -199,19 +199,22 @@ Run `uproot-cli.exe` (or `uproot-cli.exe console`, alias `tui`) to enter the per
 
 ## Desktop GUI
 
-The desktop app follows a **minimal primary flow with progressive disclosure for audit & policy details**. Sidebar navigation is consolidated into 4 entries, with a centered 4-step workflow stepper in the header (**`1 Pick app › 2 Review › 3 Clean › 4 Verify`**):
+**PC checkup** runs automatically on Windows. If a saved task opens first, select Report in the top bar. It does not uninstall anything and works independently of the Qihoo 360 rule pack.
 
-- **Uninstall** (workbench + contextual Verify / Safe Mode sub-views):
-  1. **Pick app**: a minimal entry screen with a single search/drop bar (Tauri native drag-drop provides full paths) and a unified monogram list of apps found on the PC; a compact popover filters between all apps, desktop shortcuts, installed programs, and running processes, alongside a one-click read-only rule-pack scan.
-  2. **Review**: groups leftovers in plain language alongside a calm right-hand summary card (`Conservative / Standard / Thorough` strength toggle and selection counts). Technical paths, raw fields, and evidence chains stay collapsed until opened in the slide-over `EvidenceDrawer`.
-  3. **Clean**: a unified Dry-Run preview and confirmation dialog (no stacked second modal). Toggling uninstaller / restore-point options refreshes the preview in place, showing phase breakdowns and per-item planned actions with a live elapsed timer during execution.
-  4. **Verify**: completion cards always keep a visible **Verify now** action even when locked/failed items remain. Locked items link to the contextual Safe Mode sub-view, which syncs `safeboot` status immediately to the sidebar and header.
-- **Block Revival**: combines **Policy Protection** (AppLocker / WDAC / certificate blacklist XML preview, apply, and rollback, Audit by default) with **Forensics & Live Watch** (event-log search and 30/60/120-second real-time monitoring with optional target-profile classification).
-- **Restore backup**: dedicated backup manifest view sorted newest-first (skipping corrupt manifests), with confirmation dialogs and honest restore-count reporting for direct vs. elevated restores.
-- **Rules**: expandable details for each rule pack's products, services, drivers, task/shortcut patterns, and false-positive exclusions, plus a direct scan button and embedded Safe Mode access.
+- **PC checkup** compares installation folders, running processes, registry and folder startup entries, automatic services and scheduled tasks. It also checks web shortcuts for promotional URLs. Unexpected locations, multiple launch methods and incomplete registration details warrant review but do not prove malicious behavior.
+  - **Show evidence** reveals paths, launch sources or destination domains. Missing signature information does not mean a file is unsigned. Ignoring an item is reversible and resets on the next check.
+  - Expand rows to select items across apps, then use **Preview cleanup**. Nothing is selected by default. The **Connections** pane supports pan, zoom and full-screen inspection. Clicking a node shows evidence without changing the selection. **Inspect all related items** opens the individual workbench. The check covers readable records and recognized local executable paths, not file contents. It does not replace antivirus software.
+- **Apps**:
+  1. **Choose app**: search installed apps, shortcuts or processes, drop a file, select a folder or paste a path. The separate built-in leftover scan currently covers Qihoo 360 products.
+  2. **Review items**: click a name to inspect paths and evidence. Select items individually or choose a preset to replace the selection.
+  3. **Preview & confirm**: review each action and adjust uninstaller and restore point options. Previewing does not remove anything. Execution requires confirmation.
+  4. **Verify**: completion cards always keep a visible **Verify now** action even when locked/failed items remain. Locked items link to the contextual Safe Mode sub-view, which syncs `safeboot` status immediately to the top bar.
+- **More → Block Revival**: combines **Protection settings** (AppLocker / WDAC / certificate blacklist XML preview, apply, and rollback, Audit by default) with **Trace source** (event-log search and 30/60/120-second real-time monitoring with optional target-profile classification).
+- **Restore backup**: choose a date on the timeline to review saved files and record-only items (corrupt manifests are skipped), with confirmation dialogs and honest restore-count reporting for direct vs. elevated restores.
+- **More → Rules**: a searchable chapter index for each rule pack's products, services, drivers, task/shortcut patterns, and false-positive exclusions, plus a direct scan button and embedded Safe Mode access.
 - **UI primitives, accessibility & motion**: built with `reka-ui` (`Dialog`, `AlertDialog`, `Select`, `SegmentedTabs`, `Collapsible`, `Switch`, `Progress`, `ScrollArea`, `Tooltip`) and `motion-v` motion tokens respecting `prefers-reduced-motion`, with WCAG-tuned light and dark themes.
-- **Elevation, session restore & bilingual UI**: Windows supports one-click relaunch as administrator (`RunAs`). Saved target analysis, scan, plan, cleanup, and verification reports restore on startup with a direct **Verify now** button in the banner. Switch between **简体中文 / English** in the sidebar (CLI supports `--lang auto|zh|en`; console toggles with `l`).
-- Browser preview mode uses built-in mock data with `localStorage` persistence and a one-click demo; the native Tauri app supports drag-and-drop directly from File Explorer.
+- **Elevation, session restore & bilingual UI**: Windows supports one-click relaunch as administrator (`RunAs`). Saved target analysis, scan, plan, cleanup, and verification reports restore on startup with a direct **Verify now** button in the banner. Switch between **简体中文 / English** in Settings (CLI supports `--lang auto|zh|en`; console toggles with `l`).
+- Browser preview mode uses built-in mock data with `localStorage` persistence; the native Tauri app supports drag-and-drop directly from File Explorer.
 
 ## Local Development & Build
 
