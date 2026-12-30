@@ -210,7 +210,7 @@ Run `uproot-cli.exe` (or `uproot-cli.exe console`, alias `tui`) to enter the per
   3. **Preview & confirm**: review each action and adjust uninstaller and restore point options. Previewing does not remove anything. Execution requires confirmation.
   4. **Verify**: completion cards always keep a visible **Verify now** action even when locked/failed items remain. Locked items link to the contextual Safe Mode sub-view, which syncs `safeboot` status immediately to the top bar.
 - **More → Block Revival**: combines **Protection settings** (AppLocker / WDAC / certificate blacklist XML preview, apply, and rollback, Audit by default) with **Trace source** (event-log search and 30/60/120-second real-time monitoring with optional target-profile classification).
-- **Restore backup**: choose a date on the timeline to review saved files and record-only items (corrupt manifests are skipped), with confirmation dialogs and honest restore-count reporting for direct vs. elevated restores.
+- **Restore backup**: choose a date on the timeline to review restorable, record-only, and unavailable items. Starting with v0.7.1, startup registry backups preserve the original value and type; older receipts without the value are skipped because they cannot reconstruct it. Direct and elevated restores both report actual restored and skipped counts.
 - **More → Rules**: a searchable chapter index for each rule pack's products, services, drivers, task/shortcut patterns, and false-positive exclusions, plus a direct scan button and embedded Safe Mode access.
 - **UI primitives, accessibility & motion**: built with `reka-ui` (`Dialog`, `AlertDialog`, `Select`, `SegmentedTabs`, `Collapsible`, `Switch`, `Progress`, `ScrollArea`, `Tooltip`) and `motion-v` motion tokens respecting `prefers-reduced-motion`, with WCAG-tuned light and dark themes.
 - **Elevation, session restore & bilingual UI**: Windows supports one-click relaunch as administrator (`RunAs`). Saved target analysis, scan, plan, cleanup, and verification reports restore on startup with a direct **Verify now** button in the banner. Switch between **简体中文 / English** in Settings (CLI supports `--lang auto|zh|en`; console toggles with `l`).
@@ -255,8 +255,8 @@ Push a `v*` tag or trigger `.github/workflows/release-windows.yml` manually. Git
 5. Create a GitHub Release automatically when a tag is pushed.
 
 ```bash
-git tag -a v0.7.0 -m "Uproot v0.7.0"
-git push origin v0.7.0
+git tag -a v0.7.1 -m "Uproot v0.7.1"
+git push origin v0.7.1
 ```
 
 ## Windows VM Testing

@@ -15,11 +15,11 @@
 
 ### What's new in {{TAG}}
 
-- **PC checkup & batch cleanup** — the new read-only checkup correlates installed apps, running processes, startup entries, automatic services, scheduled tasks and promotional shortcuts. Review the evidence and interactive relationship map, ignore items for the current check or select individual records across apps. Nothing is selected by default.
-- **Safer cleanup and verification** — selected records are revalidated against a shared system snapshot before generating a cleanup preview; verification checks the original records. Stricter path matching reduces false associations with unrelated or similarly named processes. Failed preview refreshes invalidate the plan rather than permitting cleanup against stale results.
-- **Redesigned desktop & software library** — custom title bar and top navigation, grid/list app browsing, native Windows program icons, updated workbench, and unified light/dark styles and interaction feedback.
-- **Backup, protection and advanced tools** — distinguish actual backup files from manifest-only records, clarify the restore scope, improve verification and cleanup reports, and refresh protection, monitoring and rule views.
-- **Regression coverage** — added checks for target-association false positives, failed preview refreshes, checkup findings and batch selection.
+- **Startup registry backup & restore** — fixes an issue identified during real v0.7.0 Windows acceptance. Cleanup now saves the original registry value and its type without expanding environment variables, and restoration writes only that value back. Separate entries receive distinct backup files.
+- **Accurate restore results** — direct restores and elevated CLI workers report actual restored and skipped counts. Failed imports, missing files and damaged backups are surfaced as errors.
+- **Legacy backups** — older startup-entry receipts contain no original registry data and cannot be restored. The backup archive identifies them as record-only; restoration skips them while restoring supported files. Updating cannot recover data absent from an old receipt.
+- **Clearer preview and backup scope** — the preview describes saving the original startup registry value and type, and the archive distinguishes restorable, record-only and unavailable items.
+- Includes the PC checkup, batch cleanup, verification and redesigned desktop workflow introduced in v0.7.0.
 
 ### Highlights
 
@@ -43,11 +43,11 @@
 
 ### {{TAG}} 更新要点
 
-- **电脑体检与批量清理**：新增只读体检，关联已安装软件、运行进程、启动记录、自动服务、计划任务和推广快捷方式；可核对证据、浏览交互式关联图、忽略本次项目或跨软件逐项选择，默认不勾选。
-- **更安全的清理与复检**：预览前基于共享系统快照重新核对所选记录，复检针对原始项目；收紧路径关联判断，减少无关同名程序误报；预览刷新失败时使旧方案失效，防止误执行。
-- **桌面与软件库改版**：自定义标题栏、顶部导航、软件网格和列表、本机 Windows 程序图标，统一更新清理工作台、深浅主题和交互反馈。
-- **备份、防护与高级工具**：区分实际备份文件和仅有清单记录的项目，明确恢复范围，优化清理完成与复检报告、策略防护、实时监测、高级规则页面。
-- **回归测试补充**：覆盖目标关联误报、预览刷新失败、体检识别与跨软件选择。
+- **修复注册表启动项备份与恢复**：针对 v0.7.0 实机验收发现的问题，保存原始注册表值与类型（不展开环境变量），恢复时只写回该值；不同启动项使用独立备份文件。
+- **准确反馈恢复结果**：直接恢复和提权 CLI 均返回实际恢复与跳过数量，导入失败、文件缺失或损坏时明确报错。
+- **兼容旧备份**：旧版仅记录目标和时间的启动项备份不含原值，无法恢复；备份档案将其标为仅记录、恢复时跳过，其余有效备份正常处理。升级无法补回旧文件没有保存的数据。
+- **更准确的预览和恢复范围**：预览说明保存启动项原值与类型，备份档案区分可恢复、仅记录和不可用的项目。
+- 包含 v0.7.0 的电脑体检、批量清理、复检及新版桌面工作流。
 
 ### 核心能力
 
