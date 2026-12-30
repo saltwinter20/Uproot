@@ -297,6 +297,14 @@ describe('Composable and API accident guards', () => {
     expect(Array.from(selectedIds.value)).toEqual(['fail'])
     expect(apiMocks.buildCleanupPlan).toHaveBeenCalledWith(report, ['fail'], true, true)
     expect(dryRunReport.value?.dry_run).toBe(true)
+
+    // A failed refresh must not authorize a new plan using the previous preview.
+    apiMocks.executeCleanupPlan.mockRejectedValueOnce(new Error('preview failed'))
+    await actions.handleNextStep({ keepModalOpen: true })
+    expect(cleanupPlan.value).toBeNull()
+    expect(dryRunReport.value).toBeNull()
+    await actions.handleRequestCleanup()
+    expect(apiMocks.executeCleanupPlan).toHaveBeenCalledTimes(2)
   })
 
   it('reports clearSession failures and survives malformed hydrated sessions', async () => {

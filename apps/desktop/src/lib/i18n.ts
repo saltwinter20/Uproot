@@ -389,8 +389,8 @@ const en: Record<string, string> = {
     'Running read-only rule-pack scan (this may take a while)…',
   '扫描完成：共发现 {count} 项，请勾选要清理的项目':
     'Scan complete: {count} item(s) found. Select items to clean.',
-  '正在生成清理方案并执行 Dry-Run 预览（不修改系统）…':
-    'Generating cleanup plan and running Dry-Run preview (system unchanged)…',
+  '正在生成预览，不会删除任何内容…':
+    'Preparing a preview. Nothing will be deleted…',
   'Dry-Run 预览已生成，未修改系统；确认无误后可执行真实清理':
     'Dry-Run preview ready, system unchanged. Run real cleanup once confirmed.',
   '正在备份并执行清理（可能需要一些时间）…': 'Backing up and executing cleanup (this may take a while)…',

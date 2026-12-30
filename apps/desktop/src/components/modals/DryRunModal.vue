@@ -65,7 +65,7 @@ const planSummary = computed(() => {
     :open="open && !!dryRunReport"
     :title="t('确认清理步骤（暂不修改系统）')"
     :description="t('按以下顺序分阶段处理，执行前会自动生成备份清单。')"
-    :prevent-close="busy"
+    :prevent-close="busy || refreshing"
     content-class="max-h-[86vh] max-w-2xl"
     @update:open="emit('update:open', $event)"
   >
@@ -86,7 +86,7 @@ const planSummary = computed(() => {
         <button
           type="button"
           :aria-label="t('关闭')"
-          :disabled="busy"
+          :disabled="busy || refreshing"
           class="cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-45"
           @click="emit('update:open', false)"
         >
@@ -101,7 +101,7 @@ const planSummary = computed(() => {
             <label class="flex cursor-pointer items-center gap-2 text-foreground">
               <Checkbox
                 :model-value="runUninstallers"
-                :disabled="busy"
+                :disabled="busy || refreshing"
                 @update:model-value="(v) => emit('update:runUninstallers', v)"
               />
               <span>{{ t('优先调用原卸载器') }}</span>
@@ -109,7 +109,7 @@ const planSummary = computed(() => {
             <label class="flex cursor-pointer items-center gap-2 text-foreground">
               <Checkbox
                 :model-value="createRestorePoint"
-                :disabled="busy"
+                :disabled="busy || refreshing"
                 @update:model-value="(v) => emit('update:createRestorePoint', v)"
               />
               <span>{{ t('创建系统还原点') }}</span>
@@ -180,7 +180,7 @@ const planSummary = computed(() => {
           {{ t('确认前请核对上方清单；勾选下方选项会实时更新计划。') }}
         </div>
         <div class="flex items-center justify-between gap-3">
-          <Button variant="outline" :disabled="busy" @click="emit('update:open', false)">
+          <Button variant="outline" :disabled="busy || refreshing" @click="emit('update:open', false)">
             {{ t('返回修改') }}
           </Button>
           <Button variant="destructive" :disabled="busy || refreshing || selectedCount === 0" @click="emit('confirm')">

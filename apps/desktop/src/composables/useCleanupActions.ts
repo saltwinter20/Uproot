@@ -58,7 +58,7 @@ export function useCleanupActions(deps: CleanupActionDeps) {
     const refreshing = !!options?.keepModalOpen && deps.dryRunModalOpen.value
     if (refreshing) deps.previewRefreshing.value = true
     else deps.busy.value = true
-    deps.busyText.value = t('正在生成清理方案并执行 Dry-Run 预览（不修改系统）…')
+    deps.busyText.value = t('正在生成预览，不会删除任何内容…')
     deps.errorMsg.value = null
     try {
       const plan = await buildCleanupPlan(
@@ -67,13 +67,14 @@ export function useCleanupActions(deps: CleanupActionDeps) {
         deps.runUninstallers.value,
         deps.createRestorePoint.value,
       )
+      const preview = await executeCleanupPlan(plan, true)
       deps.cleanupPlan.value = plan
-      deps.dryRunReport.value = await executeCleanupPlan(plan, true)
+      deps.dryRunReport.value = preview
       deps.dryRunModalOpen.value = true
-      if (!refreshing) {
-        deps.showToast(t('Dry-Run 预览已生成，未修改系统；确认无误后可执行真实清理'))
-      }
     } catch (e) {
+      deps.cleanupPlan.value = null
+      deps.dryRunReport.value = null
+      deps.dryRunModalOpen.value = false
       deps.errorMsg.value = String(e)
     } finally {
       deps.previewRefreshing.value = false
@@ -119,7 +120,7 @@ export function useCleanupActions(deps: CleanupActionDeps) {
    */
   async function handleRequestCleanup() {
     const plan = deps.cleanupPlan.value
-    if (!plan || !deps.dryRunReport.value || deps.previewRefreshing.value) return
+    if (deps.busy.value || !plan || !deps.dryRunReport.value || deps.previewRefreshing.value) return
     await performRealCleanup()
   }
 
