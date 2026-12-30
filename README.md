@@ -255,8 +255,8 @@ pnpm dev         # 浏览器预览模式（自动使用内置模拟数据）
 5. 在 tag 推送时自动创建 GitHub Release。
 
 ```bash
-git tag -a v0.6.0 -m "Uproot v0.6.0"
-git push origin v0.6.0
+git tag -a v0.7.0 -m "Uproot v0.7.0"
+git push origin v0.7.0
 ```
 
 ## Windows 虚拟机实测
