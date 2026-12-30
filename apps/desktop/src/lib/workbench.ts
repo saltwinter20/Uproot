@@ -173,6 +173,7 @@ export function describePlannedAction(
     case 'wmi_subscription':
       return t('备份后移除 WMI 持久化事件订阅')
     case 'run_key':
+      return t('保存注册表启动项原始值和类型后删除该值')
     case 'registry_leftover':
       return t('导出 .reg 备份后删除注册表项')
     case 'startup_file':

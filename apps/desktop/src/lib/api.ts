@@ -298,6 +298,8 @@ export async function listBackups(): Promise<BackupSummary[]> {
       items: session.remove.outcomes.map((o) => ({
         product_name: session.plan?.items.find(item => item.id === o.finding_id)?.product_name ?? null,
         backup_file: null,
+        availability: 'record_only',
+        restore_error: null,
         kind: o.kind,
         target: o.target,
         display_name: o.target.split(/[\\/]/).pop() ?? o.target,
@@ -802,7 +804,9 @@ export async function restoreBackup(manifestPath: string): Promise<RestoreResult
   if (isTauri()) {
     return invoke<RestoreResult>('restore_backup', { manifestPath })
   }
-  return { restored_count: 1, used_uac_worker: false }
+  const backup = (await listBackups()).find(item => item.manifest_path === manifestPath)
+  if (!backup) throw new Error('Demo backup manifest unavailable')
+  return { restored_count: 0, skipped_count: backup.items_count, used_uac_worker: false }
 }
 
 export async function extractCertInfo(filePath: string): Promise<CertInfo> {

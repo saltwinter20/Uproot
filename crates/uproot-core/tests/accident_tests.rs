@@ -67,14 +67,12 @@ impl SystemAdapter for FaultyBackupAdapter {
         &self,
         _kind: ArtifactKind,
         _target: &str,
-        backup_file: Option<&str>,
-    ) -> Result<()> {
-        if let Some(bf) = backup_file {
-            if !Path::new(bf).exists() {
-                bail!("backup file missing: {bf}");
-            }
+        backup_file: &str,
+    ) -> Result<bool> {
+        if !Path::new(backup_file).exists() {
+            bail!("backup file missing: {backup_file}");
         }
-        Ok(())
+        Ok(true)
     }
     fn remove_artifact(
         &self,
@@ -342,6 +340,50 @@ fn restore_from_manifest_errors_when_backup_file_missing() {
 }
 
 #[test]
+fn restore_counts_real_backups_and_skips_legacy_run_key_records() -> Result<()> {
+    let dir = TempDir::new()?;
+    let manifest_path = dir.path().join("manifest.json");
+    let target = r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\Example";
+    let legacy_file = dir.path().join("legacy.json");
+    let valid_file = dir.path().join("valid.json");
+    fs::write(
+        &legacy_file,
+        serde_json::to_vec(&serde_json::json!({
+            "kind": "run_key", "target": target, "ts": "2026-12-30T00:00:00Z",
+        }))?,
+    )?;
+    fs::write(
+        &valid_file,
+        serde_json::to_vec(&serde_json::json!({
+            "kind": "run_key", "target": target, "value_kind": "String", "value": "example.exe",
+        }))?,
+    )?;
+    let items = [Some(&legacy_file), None, Some(&valid_file)]
+        .into_iter()
+        .map(|file| BackupItem {
+            backup_id: uuid::Uuid::new_v4().to_string(),
+            kind: ArtifactKind::RunKey,
+            target: target.to_string(),
+            backup_file: file.map(|p| p.display().to_string()),
+            metadata: serde_json::json!({}),
+            created_at: Utc::now(),
+        })
+        .collect();
+    let manifest = BackupManifest {
+        manifest_id: "old-and-new".to_string(),
+        created_at: Utc::now(),
+        backup_dir: dir.path().display().to_string(),
+        restore_point_created: false,
+        items,
+    };
+    fs::write(&manifest_path, serde_json::to_vec(&manifest)?)?;
+    let summary = restore_from_manifest(&FaultyBackupAdapter::default(), &manifest_path)?;
+    assert_eq!(summary.restored_count, 1);
+    assert_eq!(summary.skipped_count, 2);
+    Ok(())
+}
+
+#[test]
 fn tampered_plan_is_rejected_before_execution() {
     let tmp = TempDir::new().unwrap();
     let adapter = FaultyBackupAdapter::default();
@@ -383,8 +425,8 @@ fn unsafe_root_directory_does_not_become_removable_target() {
         fn backup_artifact(&self, _k: ArtifactKind, _t: &str, _b: &Path) -> Result<Option<String>> {
             Ok(None)
         }
-        fn restore_artifact(&self, _k: ArtifactKind, _t: &str, _b: Option<&str>) -> Result<()> {
-            Ok(())
+        fn restore_artifact(&self, _k: ArtifactKind, _t: &str, _b: &str) -> Result<bool> {
+            Ok(false)
         }
         fn remove_artifact(
             &self,

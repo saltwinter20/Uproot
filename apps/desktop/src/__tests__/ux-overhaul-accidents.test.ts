@@ -189,6 +189,9 @@ describe('v0.5 UX overhaul accident guards', () => {
     expect(describePlannedAction(drv, true, t)).toContain('安全模式')
     expect(describePlannedAction(task, true, t)).toContain('XML')
     expect(describePlannedAction(reg, true, t)).toContain('.reg')
+    const run = makeFinding({ id: 'run', kind: 'run_key' })
+    expect(describePlannedAction(run, true, t)).toContain('原始值和类型')
+    expect(describePlannedAction(run, true, t)).not.toContain('.reg')
   })
 
   it('computes verify stats cleanly across all verification buckets', () => {
@@ -217,11 +220,11 @@ describe('v0.5 UX overhaul accident guards', () => {
   })
 
   it('reports honest restore counts and confirms before restoring backups', async () => {
-    expect(formatRestoreMessage(null)).toContain('提权恢复已完成')
-    expect(formatRestoreMessage(3)).toContain('3 项')
+    expect(formatRestoreMessage(3, 0)).toContain('3 项')
+    expect(formatRestoreMessage(2, 1)).toContain('跳过 1 项')
 
     apiMocks.listBackups.mockRejectedValueOnce(new Error('disk error'))
-    apiMocks.restoreBackup.mockResolvedValueOnce({ restored_count: null, used_uac_worker: true })
+    apiMocks.restoreBackup.mockResolvedValueOnce({ restored_count: 3, skipped_count: 1, used_uac_worker: true })
 
     const asked: ConfirmDialogState[] = []
     const errorMsg = ref<string | null>(null)
@@ -241,7 +244,8 @@ describe('v0.5 UX overhaul accident guards', () => {
     expect(asked).toHaveLength(1)
     expect(asked.at(0)?.danger).toBe(true)
     await asked.at(0)?.action()
-    expect(toasts.at(-1)).toContain('提权恢复已完成')
+    expect(toasts.at(-1)).toContain('恢复 3 项')
+    expect(toasts.at(-1)).toContain('跳过 1 项')
   })
 
   it('forwards target profile to forensics and live watch only when toggle is enabled', async () => {

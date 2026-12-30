@@ -5,6 +5,13 @@ export type Locale = 'zh-CN' | 'en-US'
 const STORAGE_KEY = 'uproot-locale'
 
 const en: Record<string, string> = {
+  '保存注册表启动项原始值和类型后删除该值': 'Saves the startup registry value and its type before deleting that value',
+  '已从备份恢复 {count} 项，跳过 {skipped} 项仅有记录或不支持恢复的项目。建议立即复检。': 'Restored {count} item(s); skipped {skipped} record-only or unsupported item(s). Run verification to confirm.',
+  '可恢复 {files} 项，{records} 项仅有记录，{unavailable} 项备份不可用。': '{files} restorable, {records} record-only, {unavailable} unavailable.',
+  '仅有记录的项目会跳过，缺失或损坏的备份会报告错误。不会重新安装已卸载的软件。': 'Record-only items are skipped. Missing or damaged backups produce an error. Removed apps are not reinstalled.',
+  '仅记录（不可恢复）': 'Record only (not restorable)',
+  '备份文件不可用': 'Backup file unavailable',
+
   '版本': 'Version',
   '路径': 'Path',
   '注册表路径': 'Registry path',

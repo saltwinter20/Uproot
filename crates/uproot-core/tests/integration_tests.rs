@@ -319,7 +319,7 @@ fn test_full_lifecycle_execute_safemode_verify_and_restore() {
     // 7. Restore from backup manifest works
     let manifest_path = rem_rep.backup_manifest_path.unwrap();
     let restored = restore_from_manifest(&adapter, Path::new(&manifest_path)).unwrap();
-    assert!(restored > 0);
+    assert!(restored.restored_count > 0);
 }
 
 #[test]

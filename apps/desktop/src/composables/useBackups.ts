@@ -12,9 +12,12 @@ interface BackupsDeps {
   askConfirm: (opts: ConfirmDialogState) => void
 }
 
-export function formatRestoreMessage(restoredCount: number | null): string {
-  if (restoredCount === null) {
-    return t('提权恢复已完成，建议立即复检确认系统状态。')
+export function formatRestoreMessage(restoredCount: number, skippedCount: number): string {
+  if (skippedCount > 0) {
+    return t('已从备份恢复 {count} 项，跳过 {skipped} 项仅有记录或不支持恢复的项目。建议立即复检。', {
+      count: restoredCount,
+      skipped: skippedCount,
+    })
   }
   return t('已从备份恢复 {count} 项，建议立即复检确认系统状态。', { count: restoredCount })
 }
@@ -40,14 +43,16 @@ export function useBackups(deps: BackupsDeps) {
 
   function requestRestoreFromManifest(manifestPath: string) {
     const backup = backups.value.find(b => b.manifest_path === manifestPath)
-    const files = backup?.items.filter(item => item.backup_file).length
+    const files = backup?.items.filter(item => item.availability === 'restorable').length
+    const records = backup?.items.filter(item => item.availability === 'record_only').length
+    const unavailable = backup?.items.filter(item => item.availability === 'unavailable').length
     deps.askConfirm({
       title: t('从备份清单恢复？'),
-      message: backup && files !== undefined
-        ? t('清单列有 {files} 个备份文件，另有 {records} 项仅有记录。', { files, records: backup.items.length - files })
+      message: files !== undefined && records !== undefined && unavailable !== undefined
+        ? t('可恢复 {files} 项，{records} 项仅有记录，{unavailable} 项备份不可用。', { files, records, unavailable })
         : t('将根据备份清单尝试恢复已清理的项目。'),
       bullets: [
-        t('只尝试恢复受支持且文件仍存在的项目。不会重新安装已卸载的软件。'),
+        t('仅有记录的项目会跳过，缺失或损坏的备份会报告错误。不会重新安装已卸载的软件。'),
         t('备份清单：{manifest}', { manifest: manifestPath }),
         t('恢复操作可能需要管理员权限（Windows 下通过 UAC 调用 uproot-cli.exe）'),
       ],
@@ -59,7 +64,7 @@ export function useBackups(deps: BackupsDeps) {
         deps.errorMsg.value = null
         try {
           const result = await restoreBackup(manifestPath)
-          deps.showToast(formatRestoreMessage(result.restored_count))
+          deps.showToast(formatRestoreMessage(result.restored_count, result.skipped_count))
         } catch (err) {
           deps.errorMsg.value = String(err)
         } finally {

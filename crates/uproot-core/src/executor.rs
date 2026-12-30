@@ -1,10 +1,12 @@
+use crate::backup::{backup_availability, BackupAvailability};
 use crate::model::{
     ActionOutcome, ActionStatus, BackupItem, BackupManifest, CleanupPlan, Finding, RemoveReport,
 };
 use crate::planner::verify_plan_integrity;
 use crate::platform::{RemovalError, SystemAdapter};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 use uuid::Uuid;
@@ -201,13 +203,42 @@ pub fn execute_plan(
     })
 }
 
-pub fn restore_from_manifest(adapter: &dyn SystemAdapter, manifest_path: &Path) -> Result<usize> {
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreSummary {
+    pub restored_count: usize,
+    pub skipped_count: usize,
+}
+
+pub fn restore_from_manifest(
+    adapter: &dyn SystemAdapter,
+    manifest_path: &Path,
+) -> Result<RestoreSummary> {
     let raw = fs::read_to_string(manifest_path)?;
     let manifest: BackupManifest = serde_json::from_str(&raw)?;
-    let mut restored = 0usize;
+    let mut summary = RestoreSummary::default();
     for item in &manifest.items {
-        adapter.restore_artifact(item.kind, &item.target, item.backup_file.as_deref())?;
-        restored += 1;
+        let Some(file) = item.backup_file.as_deref() else {
+            summary.skipped_count += 1;
+            continue;
+        };
+        let result = (|| match backup_availability(item)? {
+            BackupAvailability::Restorable => {
+                adapter.restore_artifact(item.kind, &item.target, file)
+            }
+            BackupAvailability::RecordOnly => Ok(false),
+            BackupAvailability::Unavailable => anyhow::bail!("备份文件不可用: {file}"),
+        })()
+        .with_context(|| {
+            format!(
+                "恢复 {} 失败（此前已恢复 {} 项，跳过 {} 项）",
+                item.target, summary.restored_count, summary.skipped_count
+            )
+        })?;
+        if result {
+            summary.restored_count += 1;
+        } else {
+            summary.skipped_count += 1;
+        }
     }
-    Ok(restored)
+    Ok(summary)
 }

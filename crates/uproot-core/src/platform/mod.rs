@@ -201,12 +201,9 @@ pub trait SystemAdapter {
         target: &str,
         backup_dir: &Path,
     ) -> Result<Option<String>>;
-    fn restore_artifact(
-        &self,
-        kind: ArtifactKind,
-        target: &str,
-        backup_file: Option<&str>,
-    ) -> Result<()>;
+    /// True only when data was actually restored; false for record-only backups.
+    fn restore_artifact(&self, kind: ArtifactKind, target: &str, backup_file: &str)
+        -> Result<bool>;
 
     // Removal actions
     fn remove_artifact(

@@ -1,3 +1,4 @@
+use crate::backup::{read_run_key_backup, RunKeyBackup};
 use crate::model::{ArtifactKind, CertInfo, ForensicEvent, ImmunizationMode, ImmunizationState};
 use crate::platform::{
     CacheInstallerRecord, ComExtensionRecord, DirectoryRecord, DriverRecord, InstalledAppRecord,
@@ -91,6 +92,33 @@ fn run_cmd(program: &str, args: &[&str]) -> Result<std::process::Output> {
         .args(args)
         .output()
         .with_context(|| format!("执行命令失败: {}", program))
+}
+
+/// Split only the Run/RunOnce locations enumerated by the Windows snapshot.
+fn run_key_parts(target: &str) -> Result<(&str, &str, &str)> {
+    let (hive, rest) = target.split_once('\\').context("无效的启动项注册表目标")?;
+    let hive = match hive.to_ascii_uppercase().as_str() {
+        "HKCU" => "HKCU",
+        "HKLM" => "HKLM",
+        _ => anyhow::bail!("不支持的启动项注册表根键: {hive}"),
+    };
+    let locations = [
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
+        r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+    ];
+    for location in locations {
+        let Some((key, tail)) = rest.split_at_checked(location.len()) else {
+            continue;
+        };
+        if !key.eq_ignore_ascii_case(location) {
+            continue;
+        }
+        if let Some(name) = tail.strip_prefix('\\').filter(|name| !name.is_empty()) {
+            return Ok((hive, key, name));
+        }
+    }
+    anyhow::bail!("无效的启动项注册表路径: {target}")
 }
 
 fn sanitize_filename(s: &str) -> String {
@@ -629,10 +657,32 @@ Set-Content -LiteralPath $env:UPROOT_OUT -Value $xml -Encoding UTF8
                 Ok(Some(out_file.display().to_string()))
             }
             ArtifactKind::RunKey => {
-                let out_file = backup_dir.join(format!("{}.json", stem));
-                let payload =
-                    serde_json::json!({ "kind": kind, "target": target, "ts": Utc::now() });
-                fs::write(&out_file, serde_json::to_vec_pretty(&payload)?)?;
+                let (hive, key, name) = run_key_parts(target)?;
+                // Different Run values share a long key prefix; the truncated stem is not unique.
+                let out_file = backup_dir.join(format!("{stem}_{}.json", uuid::Uuid::new_v4()));
+                let script = r#"
+$root = if ($env:UPROOT_HIVE -eq 'HKCU') { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
+$key = $root.OpenSubKey($env:UPROOT_KEY)
+if ($null -eq $key) { throw 'Registry key does not exist' }
+try {
+    $kind = $key.GetValueKind($env:UPROOT_NAME)
+    $value = $key.GetValue($env:UPROOT_NAME, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if ($null -eq $value) { throw 'Registry value does not exist' }
+    @{ kind = 'run_key'; target = $env:UPROOT_TARGET; value_kind = [string]$kind; value = $value } | ConvertTo-Json -Compress -Depth 5
+} finally { $key.Dispose() }
+"#;
+                let raw = run_ps(
+                    script,
+                    &[
+                        ("UPROOT_TARGET", target),
+                        ("UPROOT_HIVE", hive),
+                        ("UPROOT_KEY", key),
+                        ("UPROOT_NAME", name),
+                    ],
+                )?;
+                let backup: RunKeyBackup =
+                    serde_json::from_str(&raw).context("无法解析启动项原始值及类型")?;
+                crate::report::write_json(&out_file, &backup)?;
                 Ok(Some(out_file.display().to_string()))
             }
             ArtifactKind::Shortcut | ArtifactKind::StartupFile => {
@@ -652,25 +702,55 @@ Set-Content -LiteralPath $env:UPROOT_OUT -Value $xml -Encoding UTF8
         }
     }
 
-    fn restore_artifact(
-        &self,
-        kind: ArtifactKind,
-        target: &str,
-        backup_file: Option<&str>,
-    ) -> Result<()> {
-        let Some(bf) = backup_file else {
-            return Ok(());
-        };
-        if !Path::new(bf).exists() {
-            return Ok(());
-        }
+    fn restore_artifact(&self, kind: ArtifactKind, target: &str, bf: &str) -> Result<bool> {
         match kind {
             ArtifactKind::Service
             | ArtifactKind::Driver
             | ArtifactKind::InstalledApp
             | ArtifactKind::ComOrShellExtension
             | ArtifactKind::RegistryLeftover => {
-                run_cmd("reg.exe", &["import", bf])?;
+                let out = run_cmd("reg.exe", &["import", bf])?;
+                if !out.status.success() {
+                    anyhow::bail!(
+                        "reg.exe import 失败: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    );
+                }
+            }
+            ArtifactKind::RunKey => {
+                if read_run_key_backup(Path::new(bf), target)?.is_none() {
+                    return Ok(false);
+                }
+                let (hive, key, name) = run_key_parts(target)?;
+                let script = r#"
+$backup = Get-Content -LiteralPath $env:UPROOT_BAK -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($backup.kind -ne 'run_key' -or $backup.target -cne $env:UPROOT_TARGET) { throw 'Registry backup target mismatch' }
+$kind = [Microsoft.Win32.RegistryValueKind]$backup.value_kind
+switch ($backup.value_kind) {
+    'String'       { $value = [string]$backup.value }
+    'ExpandString' { $value = [string]$backup.value }
+    'MultiString'  { $value = [string[]]$backup.value }
+    'Binary'       { $value = [byte[]]$backup.value }
+    'DWord'        { $value = [int32]$backup.value }
+    'QWord'        { $value = [int64]$backup.value }
+    'None'         { $value = [byte[]]$backup.value }
+    default        { throw 'Unsupported registry value type' }
+}
+$root = if ($env:UPROOT_HIVE -eq 'HKCU') { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
+$key = $root.CreateSubKey($env:UPROOT_KEY)
+try { $key.SetValue($env:UPROOT_NAME, $value, $kind) }
+finally { $key.Dispose() }
+"#;
+                run_ps(
+                    script,
+                    &[
+                        ("UPROOT_TARGET", target),
+                        ("UPROOT_HIVE", hive),
+                        ("UPROOT_KEY", key),
+                        ("UPROOT_NAME", name),
+                        ("UPROOT_BAK", bf),
+                    ],
+                )?;
             }
             ArtifactKind::ScheduledTask => {
                 let script = r#"
@@ -679,16 +759,16 @@ $idx = $full.LastIndexOf('\')
 $tp = $full.Substring(0, $idx + 1)
 $tn = $full.Substring($idx + 1)
 $xml = Get-Content -LiteralPath $env:UPROOT_BAK -Raw
-Register-ScheduledTask -TaskPath $tp -TaskName $tn -Xml $xml -Force | Out-Null
+Register-ScheduledTask -TaskPath $tp -TaskName $tn -Xml $xml -Force -ErrorAction Stop | Out-Null
 "#;
                 run_ps(script, &[("UPROOT_TARGET", target), ("UPROOT_BAK", bf)])?;
             }
             ArtifactKind::Shortcut | ArtifactKind::StartupFile => {
                 fs::copy(bf, target)?;
             }
-            _ => {}
+            _ => return Ok(false),
         }
-        Ok(())
+        Ok(true)
     }
 
     fn remove_artifact(
@@ -744,14 +824,23 @@ Get-CimInstance -Namespace root\subscription -ClassName __EventFilter | Where-Ob
                     .map_err(|e| RemovalError::Other(e.to_string()))
             }
             ArtifactKind::RunKey => {
+                let (hive, key, name) =
+                    run_key_parts(target).map_err(|e| RemovalError::Other(e.to_string()))?;
                 let script = r#"
-$full = $env:UPROOT_TARGET
-$idx = $full.LastIndexOf('\')
-$key = $full.Substring(0, $idx) -replace '^HKLM\\', 'HKLM:\' -replace '^HKCU\\', 'HKCU:\'
-$val = $full.Substring($idx + 1)
-Remove-ItemProperty -Path $key -Name $val -ErrorAction Stop
+$root = if ($env:UPROOT_HIVE -eq 'HKCU') { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
+$key = $root.OpenSubKey($env:UPROOT_KEY, $true)
+if ($null -eq $key) { throw 'Registry key does not exist' }
+try { $key.DeleteValue($env:UPROOT_NAME, $true) }
+finally { $key.Dispose() }
 "#;
-                match run_ps(script, &[("UPROOT_TARGET", target)]) {
+                match run_ps(
+                    script,
+                    &[
+                        ("UPROOT_HIVE", hive),
+                        ("UPROOT_KEY", key),
+                        ("UPROOT_NAME", name),
+                    ],
+                ) {
                     Ok(_) => Ok("已删除注册表自启项".to_string()),
                     Err(e) => Err(RemovalError::Other(e.to_string())),
                 }

@@ -169,6 +169,9 @@ enum Commands {
         /// 备份清单路径（省略时自动查找 ./uproot-backups 下最新的 manifest.json）
         #[arg(long)]
         manifest: Option<PathBuf>,
+        /// 输出实际恢复与跳过数量（供桌面端提权调用）
+        #[arg(long)]
+        out: Option<PathBuf>,
         #[arg(long)]
         confirm: bool,
     },
@@ -473,7 +476,11 @@ fn run(cli: Cli) -> Result<()> {
             write_json(&out, &report)?;
             render::remove_report(&report, Some(&out), Some(&plan), "清理执行结果", true);
         }
-        Commands::Restore { manifest, confirm } => {
+        Commands::Restore {
+            manifest,
+            out,
+            confirm,
+        } => {
             let (manifest, auto_found) = match manifest {
                 Some(p) => (p, false),
                 None => (find_latest_manifest()?, true),
@@ -496,7 +503,10 @@ fn run(cli: Cli) -> Result<()> {
                 return Ok(());
             }
             render::progress("正在从备份清单恢复...");
-            let n = restore_from_manifest(adapter.as_ref(), &manifest)?;
+            let summary = restore_from_manifest(adapter.as_ref(), &manifest)?;
+            if let Some(out) = out {
+                write_json(&out, &summary)?;
+            }
             render::header("恢复备份", None);
             if auto_found {
                 render::info(&format!(
@@ -504,7 +514,13 @@ fn run(cli: Cli) -> Result<()> {
                     manifest.display()
                 ));
             }
-            render::success(&format!("已尝试从备份清单恢复 {n} 项。"));
+            render::info(&format!("已从备份清单恢复 {} 项。", summary.restored_count));
+            if summary.skipped_count > 0 {
+                render::warn(&format!(
+                    "跳过 {} 项仅有记录或不支持恢复的项目。",
+                    summary.skipped_count
+                ));
+            }
         }
         Commands::Verify { previous, out } => {
             let prev: RemoveReport = read_json(&previous)?;

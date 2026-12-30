@@ -551,12 +551,29 @@ impl SystemAdapter for MockSystemAdapter {
         std::fs::create_dir_all(backup_dir)?;
         let safe_name = format!("{:?}_{}.bak.json", kind, uuid::Uuid::new_v4().simple());
         let full = backup_dir.join(safe_name);
-        let payload = serde_json::json!({
-            "kind": kind,
-            "target": target,
-            "mock": true,
-            "created_at": Utc::now(),
-        });
+        let payload = if kind == ArtifactKind::RunKey {
+            let snapshot = self.snapshot.borrow();
+            let run = snapshot
+                .run_keys
+                .iter()
+                .find(|run| {
+                    format!("{}\\{}", run.hive_key, run.value_name).eq_ignore_ascii_case(target)
+                })
+                .ok_or_else(|| anyhow::anyhow!("模拟启动项不存在: {target}"))?;
+            serde_json::json!({
+                "kind": kind,
+                "target": target,
+                "value_kind": "String",
+                "value": run.value_data,
+            })
+        } else {
+            serde_json::json!({
+                "kind": kind,
+                "target": target,
+                "mock": true,
+                "created_at": Utc::now(),
+            })
+        };
         std::fs::write(&full, serde_json::to_vec_pretty(&payload)?)?;
         Ok(Some(full.display().to_string()))
     }
@@ -565,12 +582,12 @@ impl SystemAdapter for MockSystemAdapter {
         &self,
         kind: ArtifactKind,
         target: &str,
-        _backup_file: Option<&str>,
-    ) -> Result<()> {
+        _backup_file: &str,
+    ) -> Result<bool> {
         self.restored_actions
             .borrow_mut()
             .push((kind, target.to_string()));
-        Ok(())
+        Ok(true)
     }
 
     fn remove_artifact(

@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod executor;
 pub mod immunize;
 pub mod model;

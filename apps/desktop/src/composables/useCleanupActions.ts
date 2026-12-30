@@ -198,7 +198,7 @@ export function useCleanupActions(deps: CleanupActionDeps) {
         deps.errorMsg.value = null
         try {
           const result = await restoreBackup(manifest)
-          deps.showToast(formatRestoreMessage(result.restored_count))
+          deps.showToast(formatRestoreMessage(result.restored_count, result.skipped_count))
         } catch (e) {
           deps.errorMsg.value = String(e)
         } finally {

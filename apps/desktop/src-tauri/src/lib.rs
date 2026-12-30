@@ -2,9 +2,10 @@ mod checkup;
 mod icons;
 mod startup;
 
+use uproot_core::backup::{backup_availability, BackupAvailability};
 #[cfg(windows)]
 use uproot_core::executor::short_id;
-use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
+use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions, RestoreSummary};
 use uproot_core::immunize::{
     apply_immunization, apply_target_immunization, extract_cert, generate_applocker_xml,
     generate_target_applocker_xml, generate_target_wdac_xml, generate_wdac_xml,
@@ -65,6 +66,8 @@ struct RulePackSummary {
 struct BackupItemSummary {
     product_name: Option<String>,
     backup_file: Option<String>,
+    availability: BackupAvailability,
+    restore_error: Option<String>,
     kind: uproot_core::model::ArtifactKind,
     target: String,
     display_name: Option<String>,
@@ -83,7 +86,8 @@ struct BackupSummary {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 struct RestoreResult {
-    restored_count: Option<usize>,
+    #[serde(flatten)]
+    summary: RestoreSummary,
     used_uac_worker: bool,
 }
 
@@ -136,7 +140,13 @@ fn list_backup_summaries(backup_root: &Path) -> Vec<BackupSummary> {
                     .get("display_name")
                     .and_then(|v| v.as_str())
                     .map(str::to_string);
+                let (availability, restore_error) = match backup_availability(&item) {
+                    Ok(status) => (status, None),
+                    Err(err) => (BackupAvailability::Unavailable, Some(format!("{err:#}"))),
+                };
                 BackupItemSummary {
+                    availability,
+                    restore_error,
                     product_name: item
                         .metadata
                         .get("product_name")
@@ -674,22 +684,32 @@ fn restore_backup(manifest_path: String) -> Result<RestoreResult, String> {
     if !adapter.is_admin() {
         let cli_exe = locate_cli_sidecar()
             .ok_or_else(|| "未找到 uproot-cli.exe，无法发起 UAC 提权还原".to_string())?;
+        let job_id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos();
+        let out_path = data_dir()
+            .join("jobs")
+            .join(format!("restore-{job_id}.json"));
         let args = vec![
             "restore".to_string(),
             "--manifest".to_string(),
             manifest_path,
+            "--out".to_string(),
+            out_path.display().to_string(),
             "--confirm".to_string(),
         ];
         run_cli_elevated(&cli_exe, &args)?;
+        let summary = read_json(&out_path).map_err(|e| format!("读取提权恢复结果失败: {e}"))?;
         return Ok(RestoreResult {
-            restored_count: None,
+            summary,
             used_uac_worker: true,
         });
     }
-    let count = restore_from_manifest(adapter.as_ref(), Path::new(&manifest_path))
-        .map_err(|e| e.to_string())?;
+    let summary = restore_from_manifest(adapter.as_ref(), Path::new(&manifest_path))
+        .map_err(|e| format!("{e:#}"))?;
     Ok(RestoreResult {
-        restored_count: Some(count),
+        summary,
         used_uac_worker: false,
     })
 }
@@ -1385,6 +1405,13 @@ mod tests {
                 .and_then(|s| s.items.first())
                 .and_then(|i| i.display_name.as_deref()),
             Some("Old.lnk")
+        );
+        assert_eq!(
+            summaries
+                .get(1)
+                .and_then(|s| s.items.first())
+                .map(|i| i.availability),
+            Some(BackupAvailability::RecordOnly)
         );
         assert!(std::fs::remove_dir_all(&root).is_ok());
     }

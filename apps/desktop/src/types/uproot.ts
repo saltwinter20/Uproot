@@ -157,6 +157,8 @@ export interface RulePackSummary {
 export interface BackupItemSummary {
   product_name: string | null
   backup_file: string | null
+  availability: 'restorable' | 'record_only' | 'unavailable'
+  restore_error: string | null
   kind: ArtifactKind
   target: string
   display_name: string | null
@@ -173,7 +175,8 @@ export interface BackupSummary {
 }
 
 export interface RestoreResult {
-  restored_count: number | null
+  restored_count: number
+  skipped_count: number
   used_uac_worker: boolean
 }
 

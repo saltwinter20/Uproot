@@ -1182,7 +1182,13 @@ fn action_restore(adapter: &dyn SystemAdapter, _state: &mut ConsoleState) -> Res
         return Ok(());
     }
     render::progress("正在从备份清单恢复...");
-    let restored = restore_from_manifest(adapter, &manifest)?;
-    render::success(&format!("已尝试从备份清单恢复 {restored} 项。"));
+    let summary = restore_from_manifest(adapter, &manifest)?;
+    render::info(&format!("已从备份清单恢复 {} 项。", summary.restored_count));
+    if summary.skipped_count > 0 {
+        render::warn(&format!(
+            "跳过 {} 项仅有记录或不支持恢复的项目。",
+            summary.skipped_count
+        ));
+    }
     Ok(())
 }

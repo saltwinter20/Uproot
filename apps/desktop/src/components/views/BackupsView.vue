@@ -84,7 +84,11 @@ function date(iso: string) {
               <tr v-for="(item, i) in current.items" :key="i">
                 <td><strong>{{ item.display_name || item.target }}</strong><p v-if="item.display_name !== item.target && item.display_name" class="truncate text-xs text-muted-foreground" :title="item.target">{{ item.target }}</p></td>
                 <td>{{ t(ARTIFACT_KIND_LABELS[item.kind]) }}</td>
-                <td :title="item.backup_file || ''">{{ item.backup_file?.split(/[\\/]/).pop() || t('仅清单记录') }}</td>
+                <td :title="item.restore_error || item.backup_file || ''">
+                  <span v-if="item.availability === 'restorable'">{{ item.backup_file?.split(/[\\/]/).pop() }}</span>
+                  <span v-else-if="item.availability === 'record_only'" class="text-muted-foreground">{{ t('仅记录（不可恢复）') }}</span>
+                  <span v-else class="text-destructive">{{ t('备份文件不可用') }}</span>
+                </td>
               </tr>
             </tbody>
           </table>
