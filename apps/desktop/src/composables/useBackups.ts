@@ -22,24 +22,32 @@ export function formatRestoreMessage(restoredCount: number | null): string {
 export function useBackups(deps: BackupsDeps) {
   const backups = ref<BackupSummary[]>([])
   const backupsLoading = ref(false)
+  const loadError = ref('')
 
   async function refreshBackups() {
     backupsLoading.value = true
+    loadError.value = ''
     deps.errorMsg.value = null
     try {
       backups.value = await listBackups()
     } catch (err) {
-      deps.errorMsg.value = t('读取备份列表失败：{error}', { error: String(err) })
+      loadError.value = t('读取备份列表失败：{error}', { error: String(err) })
+      deps.errorMsg.value = loadError.value
     } finally {
       backupsLoading.value = false
     }
   }
 
   function requestRestoreFromManifest(manifestPath: string) {
+    const backup = backups.value.find(b => b.manifest_path === manifestPath)
+    const files = backup?.items.filter(item => item.backup_file).length
     deps.askConfirm({
       title: t('从备份清单恢复？'),
-      message: t('将根据备份清单尝试恢复已清理的项目。'),
+      message: backup && files !== undefined
+        ? t('清单列有 {files} 个备份文件，另有 {records} 项仅有记录。', { files, records: backup.items.length - files })
+        : t('将根据备份清单尝试恢复已清理的项目。'),
       bullets: [
+        t('只尝试恢复受支持且文件仍存在的项目。不会重新安装已卸载的软件。'),
         t('备份清单：{manifest}', { manifest: manifestPath }),
         t('恢复操作可能需要管理员权限（Windows 下通过 UAC 调用 uproot-cli.exe）'),
       ],
@@ -65,6 +73,7 @@ export function useBackups(deps: BackupsDeps) {
   return {
     backups,
     backupsLoading,
+    loadError,
     refreshBackups,
     requestRestoreFromManifest,
   }

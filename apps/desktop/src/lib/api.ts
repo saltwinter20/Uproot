@@ -1,3 +1,4 @@
+import type { ReportRequest } from './reportRows'
 import { invoke } from '@tauri-apps/api/core'
 import type {
   BackupSummary,
@@ -161,6 +162,10 @@ export async function listTargetCandidates(): Promise<TargetCandidateList> {
     return invoke<TargetCandidateList>('list_target_candidates')
   }
   return {
+    launches: [
+      { kind: 'run', target: 'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\RogueBox', name: 'RogueBox', path: 'C:\\Users\\Alice\\AppData\\Local\\RogueBox\\RogueBox.exe' },
+      { kind: 'task', target: '\\RogueBoxUpdater', name: 'RogueBoxUpdater', path: 'C:\\Users\\Alice\\AppData\\Local\\RogueBox\\RogueBox.exe' },
+    ],
     shortcuts: [
       {
         path: 'C:\\Users\\Alice\\Desktop\\RogueBox 工具箱.lnk',
@@ -288,9 +293,11 @@ export async function listBackups(): Promise<BackupSummary[]> {
       manifest_path: session.remove.backup_manifest_path,
       backup_dir: 'C:\\ProgramData\\uproot\\backups\\backup-demo',
       created_at: session.remove.created_at,
-      restore_point_created: true,
+      restore_point_created: session.plan?.create_restore_point === true,
       items_count: session.remove.outcomes.length,
       items: session.remove.outcomes.map((o) => ({
+        product_name: session.plan?.items.find(item => item.id === o.finding_id)?.product_name ?? null,
+        backup_file: null,
         kind: o.kind,
         target: o.target,
         display_name: o.target.split(/[\\/]/).pop() ?? o.target,
@@ -495,6 +502,24 @@ export async function executeCleanupPlan(
   return report
 }
 
+export async function prepareCheckup(requests: ReportRequest[]): Promise<ScanReport> {
+  if (isTauri()) return invoke<ScanReport>('prepare_checkup', { requests })
+  const demo = buildDemoTargetAnalysis('RogueBox 工具箱.lnk').report
+  const findings = requests.flatMap(request => request.selections.map(({ kind, target }) => {
+    const finding = demo.findings.find(f => f.kind === kind && f.target === target)
+    if (!finding) throw new Error('Demo record unavailable: ' + target)
+    return finding
+  }))
+  const report = { ...demo, findings, rule_packs: ['checkup'] }
+  writeDemoSession({ scan: report, target: null, plan: null, remove: null, verify: null })
+  return report
+}
+
+export async function verifyCheckup(previous: RemoveReport, scan: ScanReport) {
+  if (isTauri()) return invoke<VerifyReport>('verify_checkup', { previous, scan })
+  return runVerify(previous)
+}
+
 export async function runVerify(
   previous: RemoveReport,
   profile?: TargetProfile,
@@ -503,6 +528,7 @@ export async function runVerify(
     if (profile) return invoke<VerifyReport>('run_target_verify', { previous, profile })
     return invoke<VerifyReport>('run_verify', { previous })
   }
+  const plan = readDemoSession().plan
   const report: VerifyReport = {
     created_at: new Date().toISOString(),
     previous_remove_report_id: previous.report_id,
@@ -512,7 +538,7 @@ export async function runVerify(
     entries: previous.outcomes.map((o) => ({
       kind: o.kind,
       target: o.target,
-      product_name: o.kind,
+      product_name: plan?.items.find(item => item.id === o.finding_id)?.product_name ?? '',
       status: o.status === 'deferred_to_safe_mode' ? 'still_present' : 'removed',
       detail: o.status === 'deferred_to_safe_mode' ? '需进入安全模式清理' : '复检已清除',
     })),

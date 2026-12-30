@@ -32,7 +32,7 @@ const emit = defineEmits<{
       <Motion
         layout
         :transition="MOTION_SPRING_SNAPPY"
-        class="pointer-events-none block h-4 w-4 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.2)]"
+        class="pointer-events-none block h-4 w-4 rounded-full bg-card shadow-[0_1px_2px_rgba(0,0,0,0.2)]"
         :style="{ marginLeft: props.modelValue ? 'auto' : '0' }"
       />
     </SwitchThumb>

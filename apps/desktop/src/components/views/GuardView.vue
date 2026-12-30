@@ -1,8 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import { AnimatePresence, Motion } from 'motion-v'
-import { Activity, ShieldCheck } from 'lucide-vue-next'
-import SegmentedTabs, { type SegmentedTabItem } from '@/components/ui/SegmentedTabs.vue'
 import ImmunizeView from '@/components/views/ImmunizeView.vue'
 import WatchView from '@/components/views/WatchView.vue'
 import { t } from '@/lib/i18n'
@@ -30,6 +27,7 @@ defineProps<{
   extractedCert: CertInfo | null
   preview: ImmunizationPreview | null
   previewStale: boolean
+  stateRead: boolean
   stateInfo: ImmunizationStateInfo | null
   targetAnalysis: TargetAnalysis | null
   sinceMinutes: number
@@ -61,25 +59,19 @@ const emit = defineEmits<{
   'analyze-actor': [path: string]
 }>()
 
-const subTabItems = computed<SegmentedTabItem[]>(() => [
-  { value: 'policy', label: t('拦住它别启动'), icon: ShieldCheck },
-  { value: 'watch', label: t('查查是谁装的'), icon: Activity },
-])
-
-function handleSubTabChange(val: string) {
-  if (val === 'policy' || val === 'watch') emit('update:subTab', val)
-}
 </script>
 
 <template>
-  <div class="mx-auto max-w-[960px] space-y-4">
-    <SegmentedTabs
-      :model-value="subTab"
-      :items="subTabItems"
-      layout-id="guard-subtabs"
-      @update:model-value="handleSubTabChange"
-    />
-
+  <div class="mx-auto max-w-[1100px]">
+    <header class="desk-heading sticky top-0 z-10 bg-background pb-0!">
+      <h1 class="mb-2">{{ t('防止复活') }}</h1>
+      <span class="mb-2 text-xs text-muted-foreground">{{ stateInfo?.state.active ? t('已启用') : stateRead || stateInfo ? t('未启用') : t('状态未知') }}</span>
+      <div class="ml-auto flex gap-2 self-end">
+        <button v-for="tab in (['policy','watch'] as const)" :key="tab" :aria-pressed="subTab === tab" @click="emit('update:subTab', tab)">
+          {{ tab === 'policy' ? t('设置防护') : t('追查来源') }}
+        </button>
+      </div>
+    </header>
     <AnimatePresence mode="wait" :initial="false">
       <Motion
         v-if="subTab === 'policy'"
@@ -143,3 +135,9 @@ function handleSubTabChange(val: string) {
     </AnimatePresence>
   </div>
 </template>
+
+<style scoped>
+header button { cursor:pointer; font-weight:600; font-size:14px; padding:8px 24px; border:1.5px solid; border-bottom:none; border-radius:10px 10px 0 0; transition:.18s }
+header button:hover { background:var(--brand-soft) }
+header button[aria-pressed=true] { color:white; background:#5632cc; border-color:var(--foreground) }
+</style>

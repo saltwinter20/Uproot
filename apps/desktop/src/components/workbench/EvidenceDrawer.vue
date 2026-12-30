@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { AnimatePresence, Motion } from 'motion-v'
 import { Info, Lock, X } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
@@ -19,7 +19,7 @@ import {
   type TargetAnalysis,
 } from '@/types/uproot'
 
-defineProps<{
+const props = defineProps<{
   open: boolean
   finding: Finding | null
   targetAnalysis: TargetAnalysis | null
@@ -31,6 +31,8 @@ const emit = defineEmits<{
 }>()
 
 const drawerTab = ref<'finding' | 'target'>('finding')
+
+watch(() => props.finding?.id, () => { drawerTab.value = 'finding' })
 
 const tabItems = computed<SegmentedTabItem[]>(() => [
   { value: 'finding', label: t('证据明细') },
@@ -54,11 +56,11 @@ function handleTabChange(val: string) {
       :animate="{ opacity: 1, x: 0 }"
       :exit="{ opacity: 0, x: 28 }"
       :transition="MOTION_SPRING_GENTLE"
-      class="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-[0_12px_36px_rgba(17,24,39,0.12)] dark:bg-[#161b24] dark:shadow-[0_18px_48px_rgba(0,0,0,0.45)]"
+      class="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border bg-card"
       role="complementary"
       :aria-label="t('技术详情与证据链')"
     >
-      <div class="flex shrink-0 items-center justify-between gap-2 border-b px-5 py-4">
+      <div class="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5">
         <div class="text-sm font-semibold text-foreground">{{ t('技术详情与证据链') }}</div>
         <button
           type="button"
@@ -70,7 +72,7 @@ function handleTabChange(val: string) {
         </button>
       </div>
 
-      <div v-if="targetAnalysis && targetModeActive" class="shrink-0 border-b px-5 py-2.5">
+      <div v-if="targetAnalysis && targetModeActive" class="shrink-0 border-b px-4 py-2">
         <SegmentedTabs
           :model-value="drawerTab"
           :items="tabItems"
@@ -81,7 +83,7 @@ function handleTabChange(val: string) {
         />
       </div>
 
-      <ScrollArea class="min-h-0 flex-1" viewport-class="p-5">
+      <ScrollArea :key="drawerTab === 'finding' ? finding?.id : 'target'" class="min-h-0 flex-1" viewport-class="p-4 [overflow-wrap:anywhere]">
         <template v-if="drawerTab === 'finding' || !(targetAnalysis && targetModeActive)">
           <div v-if="finding" class="space-y-4">
             <div class="flex flex-wrap items-center gap-2">
@@ -201,7 +203,7 @@ function handleTabChange(val: string) {
         </template>
       </ScrollArea>
 
-      <div class="flex shrink-0 items-center gap-2 border-t bg-muted/25 px-5 py-3 text-[11px] text-muted-foreground">
+      <div class="flex shrink-0 items-center gap-2 border-t bg-muted/25 px-4 py-2 text-[11px] text-muted-foreground">
         <Info class="h-3.5 w-3.5 shrink-0 stroke-[1.7]" />
         <span>{{ t('执行前将生成备份清单，可在「恢复备份」随时撤回') }}</span>
       </div>

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Activity, Eye, ScanSearch } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { Activity, Eye, ScanSearch, ArrowRight, ChevronDown, ArrowUpDown } from 'lucide-vue-next'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import SegmentedTabs, { type SegmentedTabItem } from '@/components/ui/SegmentedTabs.vue'
+import CopyPath from '@/components/ui/CopyPath.vue'
+import detective from '@/assets/detective.webp'
 import Select, { type SelectOption } from '@/components/ui/Select.vue'
 import Switch from '@/components/ui/Switch.vue'
 import { t } from '@/lib/i18n'
@@ -42,20 +42,21 @@ const watchOptions = computed<SelectOption[]>(() => [
   { value: '120', label: t('盯防 120 秒') },
 ])
 
-const filterItems = computed<SegmentedTabItem[]>(() => [
-  { value: 'all', label: t('全部'), count: props.events.length },
-  {
-    value: 'suspicious',
-    label: t('仅看可疑'),
-    count: props.events.filter((e) => e.suspicious_match).length,
-  },
-])
-
-const filteredEvents = computed(() =>
-  filterMode.value === 'suspicious'
-    ? props.events.filter((e) => e.suspicious_match)
-    : props.events,
-)
+const expanded = ref<ForensicEvent>()
+const newest = ref(true)
+const filteredEvents = computed(() => props.events
+  .filter(e => filterMode.value === 'all' || e.suspicious_match)
+  .sort((a,b) => (newest.value ? -1 : 1) * a.timestamp.localeCompare(b.timestamp)))
+watch(() => props.events, () => { expanded.value = filteredEvents.value[0] }, { immediate: true })
+function displayTime(timestamp: string) {
+  const date = new Date(timestamp)
+  return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleString()
+}
+function eventName(type: string) {
+  if (type.startsWith('desktop_shortcut') || type === 'shortcut_created') return t('创建桌面快捷方式')
+  if (type === 'task_registered') return t('注册计划任务')
+  return type
+}
 
 function handleSinceChange(val: string) {
   const n = Number(val)
@@ -67,112 +68,69 @@ function handleWatchChange(val: string) {
   if (Number.isFinite(n)) emit('update:watchDurationSecs', n)
 }
 
-function handleFilterChange(val: string) {
-  if (val === 'all' || val === 'suspicious') filterMode.value = val
-}
 </script>
 
 <template>
-  <Card class="space-y-4 rounded-2xl p-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-      <div class="min-w-0 flex-1 space-y-1">
-        <h2 class="text-base font-semibold text-foreground">{{ t('变更溯源与实时监测') }}</h2>
-        <p class="max-w-2xl text-sm text-muted-foreground">
-          {{ t('检索 TaskScheduler 106、安全日志 4697/4698 与 Sysmon 记录，抓出创建桌面快捷方式或拉起安装器的父进程。') }}
-        </p>
-      </div>
-      <label
-        v-if="targetName"
-        class="flex cursor-pointer items-center gap-2.5 rounded-lg border bg-muted/40 px-3 py-1.5 text-xs text-foreground"
-      >
-        <Switch
-          :model-value="matchCurrentTarget"
-          @update:model-value="(v) => emit('update:matchCurrentTarget', v)"
-        />
-        <span>{{ t('按当前目标匹配：{name}', { name: targetName }) }}</span>
+  <div class="text-[13px] [overflow-wrap:anywhere]">
+    <div class="flex flex-wrap items-center gap-3 py-2">
+      <Select :model-value="String(sinceMinutes)" :options="sinceOptions" :disabled="busy" trigger-class="w-36" @update:model-value="handleSinceChange" />
+      <Button :disabled="busy" @click="emit('search')"><ScanSearch class="size-4" />{{ t('检索记录') }}</Button>
+      <label class="flex items-center gap-2">
+        <Switch :model-value="filterMode === 'suspicious'" @update:model-value="filterMode = $event ? 'suspicious' : 'all'" />
+        {{ t('仅看可疑') }}
       </label>
-    </div>
-
-    <div class="grid gap-3 md:grid-cols-2">
-      <!-- Historical log search -->
-      <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/25 p-4">
-        <div class="min-w-[150px] space-y-1.5">
-          <div class="text-xs font-semibold text-foreground">{{ t('历史日志检索') }}</div>
-          <Select
-            :model-value="String(sinceMinutes)"
-            :options="sinceOptions"
-            :disabled="busy"
-            trigger-class="h-8 w-40"
-            @update:model-value="handleSinceChange"
-          />
-        </div>
-        <Button :disabled="busy" @click="emit('search')">
-          <Activity class="h-4 w-4 stroke-[1.6]" />
-          {{ t('检索事件') }}
-        </Button>
-      </div>
-
-      <!-- Live desktop & process watch -->
-      <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/25 p-4">
-        <div class="min-w-[150px] space-y-1.5">
-          <div class="text-xs font-semibold text-foreground">{{ t('实时盯防') }}</div>
-          <Select
-            :model-value="String(watchDurationSecs)"
-            :options="watchOptions"
-            :disabled="busy"
-            trigger-class="h-8 w-40"
-            @update:model-value="handleWatchChange"
-          />
-        </div>
-        <Button variant="outline" :disabled="busy" @click="emit('live-watch')">
-          <Eye class="h-4 w-4 stroke-[1.6]" />
-          {{ t('开始实时盯防') }}
-        </Button>
+      <div class="ml-auto flex items-center gap-2">
+        <Select :model-value="String(watchDurationSecs)" :options="watchOptions" :disabled="busy" trigger-class="w-36" @update:model-value="handleWatchChange" />
+        <Button variant="outline" :disabled="busy" @click="emit('live-watch')"><Eye class="size-4" />{{ t('开始实时盯防') }}</Button>
       </div>
     </div>
-
-    <div v-if="events.length" class="space-y-3">
-      <div class="flex items-center justify-between gap-2 text-xs">
-        <SegmentedTabs
-          :model-value="filterMode"
-          :items="filterItems"
-          layout-id="watch-event-filter"
-          size="sm"
-          @update:model-value="handleFilterChange"
-        />
-      </div>
-
-      <div v-for="(ev, idx) in filteredEvents" :key="idx" class="space-y-2 rounded-lg border bg-muted/30 p-4 text-xs">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <Badge :variant="ev.suspicious_match ? 'destructive' : 'outline'">
-              {{ ev.suspicious_match ? t('可疑复活/捆绑') : t('普通记录') }}
-            </Badge>
-            <span class="font-mono font-medium text-foreground">{{ ev.event_type }}</span>
-          </div>
-          <span class="font-mono text-muted-foreground tabular-nums">{{ ev.timestamp }}</span>
+    <label v-if="targetName" class="flex items-center gap-2 py-2">
+      <Switch :model-value="matchCurrentTarget" :disabled="busy" @update:model-value="emit('update:matchCurrentTarget', $event)" />
+      {{ t('按当前目标匹配：{name}', { name: targetName }) }}
+    </label>
+    <div class="my-3 flex items-center justify-between border-b pb-2">
+      <strong>{{ t('事件时间线') }} · {{ filteredEvents.length }}</strong>
+      <button class="flex cursor-pointer items-center gap-2" @click="newest = !newest"><ArrowUpDown class="size-4" />{{ newest ? t('最新在前') : t('最早在前') }}</button>
+    </div>
+    <article v-for="(ev,i) in filteredEvents" :key="i">
+      <button class="event" :aria-expanded="expanded === ev" @click="expanded = expanded === ev ? undefined : ev">
+        <Activity class="absolute -left-4 size-8 rounded-full border-2 border-brand bg-card p-1.5 text-brand" />
+        <time class="font-mono text-xs" :title="ev.timestamp">{{ displayTime(ev.timestamp) }}</time>
+        <strong>{{ eventName(ev.event_type) }}</strong>
+        <span class="min-w-0 flex-1 truncate" :title="ev.path_or_name">{{ ev.path_or_name }}</span>
+        <Badge v-if="ev.suspicious_match" variant="destructive">{{ t('可疑复活/捆绑') }}</Badge>
+        <ChevronDown class="size-4 transition-transform" :class="expanded === ev && 'rotate-180'" />
+      </button>
+      <div v-if="expanded === ev" class="evidence sheet-turn selectable">
+        <div class="flex items-center gap-3">
+          <img :src="detective" class="w-20" alt="" />
+          <template v-if="ev.parent_name || ev.parent_pid"><b>{{ t('父进程:') }} {{ ev.parent_name }} {{ ev.parent_pid }}</b><ArrowRight /></template>
+          <template v-if="ev.actor_name || ev.actor_pid"><b>{{ t('操作进程:') }} {{ ev.actor_name }} {{ ev.actor_pid }}</b><ArrowRight /></template>
+          <b>{{ ev.event_type }}</b>
         </div>
-        <div class="break-all font-mono text-foreground selectable">{{ ev.path_or_name }}</div>
-        <div class="text-muted-foreground selectable">{{ ev.detail }}</div>
-        <div v-if="ev.actor_name" class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3 font-mono text-secondary-foreground selectable">
-          <div class="min-w-0 flex-1 break-all">
-            {{ t('操作进程:') }} {{ ev.actor_name }} (PID {{ ev.actor_pid }}) | {{ t('父进程:') }} {{ ev.parent_name ?? t('未知') }} | {{ t('命令行:') }} {{ ev.actor_cmdline ?? '-' }}
-          </div>
-          <Button
-            v-if="ev.actor_path"
-            variant="outline"
-            size="sm"
-            class="shrink-0 font-sans"
-            @click="emit('analyze-actor', ev.actor_path)"
-          >
-            <ScanSearch class="h-3.5 w-3.5 stroke-[1.6]" />
-            {{ t('分析此程序') }}
-          </Button>
+        <p class="font-mono">{{ ev.path_or_name }}</p>
+        <p>{{ ev.detail }}</p>
+        <p v-if="ev.actor_signer">{{ t('签名者') }} · {{ ev.actor_signer }}</p>
+        <p v-if="ev.actor_cmdline">{{ t('命令行:') }} {{ ev.actor_cmdline }}</p>
+        <div v-if="ev.actor_path" class="flex items-center gap-4 border-t pt-3">
+          <CopyPath :path="ev.actor_path" />
+          <Button size="sm" :disabled="busy" @click="emit('analyze-actor', ev.actor_path)">{{ t('检查此程序') }}<ArrowRight class="size-4" /></Button>
         </div>
       </div>
+    </article>
+    <div v-if="!filteredEvents.length" class="grid justify-items-center gap-3 py-12">
+      <img :src="detective" class="w-28" alt="" />
+      <strong>{{ events.length ? t('没有符合筛选条件的记录') : t('检索历史记录，或开始实时盯防') }}</strong>
     </div>
-    <div v-else class="rounded-lg border border-dashed bg-muted/20 px-6 py-10 text-center text-xs text-muted-foreground">
-      {{ t('未检索到相关记录。如果系统未安装 Sysmon 或当前不是管理员权限，部分安全日志（4697/4698）和父进程信息可能不可见。') }}
-    </div>
-  </Card>
+    <p class="mt-4 text-xs text-muted-foreground">{{ t('如果系统未安装 Sysmon 或当前不是管理员权限，部分安全日志和父进程信息可能不可见。') }}</p>
+  </div>
 </template>
+<style scoped>
+article { margin-left:18px; border-left:2px solid var(--brand); padding:6px 0 6px 28px }
+.event { display:flex; position:relative; align-items:center; width:100%; gap:16px; padding:13px 16px; text-align:left; border-radius:8px; cursor:pointer; transition:background .15s }
+.event svg:first-child { left:-45px }
+.event:hover,.event[aria-expanded=true] { background:var(--brand-soft) }
+.evidence { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; margin-top:8px; padding:16px 24px; border:1.5px solid; border-radius:12px; overflow-wrap:anywhere; background:radial-gradient(color-mix(in srgb,var(--paper-rule) 42%,transparent) .7px,transparent 1px) 0 0/14px 14px,var(--card) }
+.evidence svg { flex:none }
+.evidence b { min-width:0; padding:8px 12px; background:var(--background); border:1px solid; border-radius:6px }
+</style>

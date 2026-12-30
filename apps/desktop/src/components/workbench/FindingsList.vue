@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive } from 'vue'
 import { LayoutGroup, Motion } from 'motion-v'
-import { Activity, ChevronRight, Lock, Package, Sparkles } from 'lucide-vue-next'
+import { Activity, ChevronRight, Lock, Package, GitBranch } from 'lucide-vue-next'
 import Badge from '@/components/ui/Badge.vue'
-import Card from '@/components/ui/Card.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
 import Tooltip from '@/components/ui/Tooltip.vue'
 import { t } from '@/lib/i18n'
@@ -37,7 +36,7 @@ const grouped = computed(() =>
 
 function categoryIcon(id: PlainCategoryId) {
   if (id === 'background') return Activity
-  if (id === 'sources') return Sparkles
+  if (id === 'sources') return GitBranch
   return Package
 }
 
@@ -53,19 +52,21 @@ function inspectFirstProtected() {
   const first = grouped.value.protectedItems.at(0)
   if (first) emit('inspect-finding', first)
 }
+const collapsed = reactive(new Set<PlainCategoryId>())
 </script>
 
 <template>
-  <Card class="overflow-hidden rounded-2xl">
+  <div>
     <LayoutGroup id="plain-findings-list">
       <div class="divide-y divide-border">
         <section
           v-for="group in grouped.groups"
           :key="group.id"
-          class="space-y-1.5 px-5 py-4"
+          class="space-y-1 px-4 py-2"
         >
-          <div class="flex items-center justify-between gap-2 pb-1">
-            <div class="flex min-w-0 items-center gap-2">
+          <div class="sticky top-0 z-10 -mx-4 -mt-2 flex items-center justify-between gap-2 bg-brand-soft px-4 py-2">
+            <button class="flex min-w-0 cursor-pointer items-center gap-2" :aria-expanded="!collapsed.has(group.id)" @click="collapsed.has(group.id) ? collapsed.delete(group.id) : collapsed.add(group.id)">
+              <ChevronRight class="size-4 transition-transform" :class="!collapsed.has(group.id) && 'rotate-90'" />
               <component
                 :is="categoryIcon(group.id)"
                 class="h-4 w-4 shrink-0 stroke-[1.8]"
@@ -82,28 +83,28 @@ function inspectFirstProtected() {
               <span class="font-mono text-xs text-muted-foreground tabular-nums">
                 {{ t('{count} 项', { count: group.items.length }) }}
               </span>
-            </div>
+            </button>
 
             <button
-              v-if="!readOnly"
+              v-if="!readOnly && group.removableCount"
               type="button"
               class="cursor-pointer rounded-md px-2 py-0.5 text-xs font-medium transition-colors hover:bg-accent"
               :class="group.selectedCount === group.removableCount ? 'text-muted-foreground' : 'text-brand'"
               @click="emit('toggle-category', group.items, group.selectedCount < group.removableCount)"
             >
-              {{ group.selectedCount === group.removableCount ? t('已全选') : t('全选本组') }}
+              {{ group.selectedCount === group.removableCount ? t('取消本组全选') : t('全选本组') }}
             </button>
           </div>
 
-          <div class="space-y-0.5">
+          <div v-if="!collapsed.has(group.id)" class="sheet-turn divide-y">
             <div
               v-for="f in group.items"
               :key="f.id"
-              class="group relative flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2.5 transition-colors duration-150"
+              class="group relative flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2.5 transition-colors duration-150"
               :class="
                 drawerOpen && activeFindingId === f.id
                   ? 'bg-brand-soft'
-                  : 'hover:bg-accent/60'
+                  : selectedIds.has(f.id) ? 'bg-brand-soft/40 hover:bg-brand-soft/70' : 'hover:bg-accent/60'
               "
               @click="emit('inspect-finding', f)"
             >
@@ -117,14 +118,15 @@ function inspectFirstProtected() {
               <div class="flex min-w-0 flex-1 items-center gap-3">
                 <div class="shrink-0" @click.stop>
                   <Checkbox
+                    :aria-label="plainFindingTitle(f, t)"
                     :model-value="selectedIds.has(f.id)"
                     :disabled="!f.removable || readOnly"
                     @update:model-value="(v) => emit('toggle-finding', f, v)"
                   />
                 </div>
-                <span class="truncate text-sm font-medium text-foreground">
+                <button type="button" class="min-w-0 truncate text-left text-sm font-medium hover:underline" :title="plainFindingTitle(f, t)">
                   {{ plainFindingTitle(f, t) }}
-                </span>
+                </button>
               </div>
 
               <div class="flex shrink-0 items-center gap-2">
@@ -169,7 +171,7 @@ function inspectFirstProtected() {
               <div class="flex min-w-0 items-center gap-2.5 text-success">
                 <Lock class="h-4 w-4 shrink-0 stroke-[1.8]" />
                 <span class="font-semibold">{{ t('已自动保护') }}</span>
-                <span class="truncate text-success/90">{{ t('浏览器书签与个人资料不会被删除') }}</span>
+                <span class="truncate text-success/90">{{ t('{count} 项不可清理，点击查看首项原因', { count: grouped.protectedItems.length }) }}</span>
               </div>
               <ChevronRight class="h-3.5 w-3.5 shrink-0 text-success/75" />
             </button>
@@ -177,5 +179,5 @@ function inspectFirstProtected() {
         </div>
       </div>
     </LayoutGroup>
-  </Card>
+  </div>
 </template>

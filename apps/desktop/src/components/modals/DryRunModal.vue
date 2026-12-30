@@ -63,17 +63,18 @@ const planSummary = computed(() => {
 <template>
   <Dialog
     :open="open && !!dryRunReport"
-    :title="t('确认清理步骤（暂不修改系统）')"
+    :title="t('清理预览')"
     :description="t('按以下顺序分阶段处理，执行前会自动生成备份清单。')"
     :prevent-close="busy || refreshing"
-    content-class="max-h-[86vh] max-w-2xl"
+    content-class="max-h-[92vh] max-w-[710px] border-2 border-foreground"
     @update:open="emit('update:open', $event)"
   >
     <template v-if="dryRunReport">
-      <div class="flex items-start justify-between gap-3 border-b px-6 py-4">
+      <div class="flex shrink-0 items-start justify-between gap-3 border-b-2 border-foreground bg-brand-soft px-5 py-3">
         <div class="space-y-1">
           <div class="flex flex-wrap items-center gap-2">
-            <div class="text-base font-semibold text-foreground">{{ t('确认清理步骤（暂不修改系统）') }}</div>
+            <div class="text-lg font-semibold text-foreground">{{ t('清理预览') }}</div>
+            <Badge variant="outline">{{ t('尚未修改系统') }}</Badge>
             <Badge v-if="refreshing" variant="info">
               <RefreshCw class="h-3 w-3 animate-spin" />
               {{ t('正在重新生成预览…') }}
@@ -95,7 +96,7 @@ const planSummary = computed(() => {
       </div>
 
       <!-- Execution options & impact summary -->
-      <div class="space-y-2.5 border-b bg-muted/35 px-6 py-3 text-xs">
+      <div class="max-h-[27vh] shrink-0 space-y-2.5 overflow-auto border-b bg-muted/35 px-6 py-3 text-xs">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-5">
             <label class="flex cursor-pointer items-center gap-2 text-foreground">
@@ -141,7 +142,7 @@ const planSummary = computed(() => {
         </div>
       </div>
 
-      <div v-if="errorMsg" class="border-b px-6 py-2.5">
+      <div v-if="errorMsg" class="max-h-[12vh] shrink-0 overflow-auto border-b px-6 py-2.5">
         <Alert variant="destructive" class="py-2 text-xs">
           <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span class="break-all selectable">{{ errorMsg }}</span>
@@ -149,21 +150,21 @@ const planSummary = computed(() => {
       </div>
 
       <ScrollArea class="min-h-0 flex-1" viewport-class="max-h-[46vh] px-6 py-4">
-        <div class="space-y-2 transition-opacity duration-150" :class="refreshing && 'opacity-60'">
+        <div class="divide-y transition-opacity duration-150" :class="refreshing && 'opacity-60'">
           <div
             v-for="(o, idx) in dryRunReport.outcomes"
             :key="o.finding_id"
-            class="space-y-1 rounded-lg border bg-muted/25 px-3 py-2 text-xs"
+            class="space-y-1.5 py-3 text-[13px] first:pt-0 last:pb-0"
           >
             <div class="flex flex-wrap items-center gap-2">
-              <span class="font-mono text-xs text-muted-foreground tabular-nums">#{{ idx + 1 }}</span>
-              <span class="truncate font-medium text-foreground">{{ itemMap.get(o.finding_id)?.display_name || o.target }}</span>
+              <span class="text-xs font-semibold text-brand tabular-nums">#{{ idx + 1 }}</span>
+              <span class="min-w-0 break-all font-medium text-foreground">{{ itemMap.get(o.finding_id)?.display_name || o.target }}</span>
               <span class="text-xs text-muted-foreground">{{ t(ARTIFACT_KIND_LABELS[o.kind]) }}</span>
               <Badge v-if="itemMap.get(o.finding_id)?.requires_admin" variant="info">{{ t('需管理员') }}</Badge>
               <Badge v-if="itemMap.get(o.finding_id)?.likely_needs_safemode" variant="destructive">{{ t('建议安全模式') }}</Badge>
               <Badge v-if="cleanupPlan?.run_uninstallers && itemMap.get(o.finding_id)?.uninstall_cmd" variant="warning">{{ t('将调用原卸载器') }}</Badge>
             </div>
-            <div class="truncate font-mono text-xs text-secondary-foreground selectable">{{ o.target }}</div>
+            <div class="break-all font-mono text-xs text-secondary-foreground selectable">{{ o.target }}</div>
             <div class="text-xs text-muted-foreground">
               {{ describePlannedAction(itemMap.get(o.finding_id), !!cleanupPlan?.run_uninstallers, t) }}
             </div>
@@ -171,13 +172,13 @@ const planSummary = computed(() => {
         </div>
       </ScrollArea>
 
-      <div class="space-y-2.5 border-t bg-card px-6 py-3">
+      <div class="shrink-0 space-y-2.5 border-t bg-card px-6 py-3">
         <div v-if="!isAdmin" class="flex items-center gap-2 text-xs text-warning">
           <ShieldAlert class="h-3.5 w-3.5 shrink-0 stroke-[1.6]" />
           <span>{{ t('需要管理员权限时会自动弹出 UAC 确认框；此操作会先备份再删除。') }}</span>
         </div>
         <div v-else class="text-xs text-muted-foreground">
-          {{ t('确认前请核对上方清单；勾选下方选项会实时更新计划。') }}
+          {{ t('请核对清单。更改选项后，预览会自动更新。') }}
         </div>
         <div class="flex items-center justify-between gap-3">
           <Button variant="outline" :disabled="busy || refreshing" @click="emit('update:open', false)">

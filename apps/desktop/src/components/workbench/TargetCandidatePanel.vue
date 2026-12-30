@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { AlertTriangle, ChevronRight, RefreshCw } from 'lucide-vue-next'
+import { Activity, AlertTriangle, AppWindow, ChevronRight, RefreshCw, SquareArrowOutUpRight } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
 import Badge from '@/components/ui/Badge.vue'
 import ScrollArea from '@/components/ui/ScrollArea.vue'
@@ -14,7 +14,7 @@ const props = defineProps<{
   loading: boolean
   data: TargetCandidateList | null
   maxHeightClass?: string
-  showRefresh?: boolean
+  busy?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -46,33 +46,35 @@ function localizedSubtitle(subtitle: string): string {
       </Alert>
     </div>
 
-    <ScrollArea :viewport-class="maxHeightClass ?? 'max-h-[380px]'">
+    <ScrollArea :key="filterType" :viewport-class="maxHeightClass ?? 'max-h-[380px]'">
       <div v-if="loading" class="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
         <RefreshCw class="h-4 w-4 animate-spin stroke-[1.6]" />
         <span>{{ t('正在读取本机快捷方式、已安装程序与进程列表…') }}</span>
       </div>
-      <div v-else-if="!candidates.length" class="py-12 text-center text-sm text-muted-foreground">
-        {{ t('未找到匹配项。') }}
+      <div v-else-if="!candidates.length" role="status" class="space-y-2 break-all px-5 py-9 text-center text-sm text-muted-foreground">
+        <p>{{ !data ? t('暂无软件列表') : query ? t('没有找到“{query}”', { query }) : t('此来源没有可用项目') }}</p>
+        <button v-if="!data" type="button" class="cursor-pointer text-brand" @click="emit('refresh')">{{ t('重新读取') }}</button>
+        <slot />
       </div>
       <div v-else class="divide-y divide-border">
         <button
-          v-for="(item, idx) in candidates"
+          v-for="item in candidates"
           :key="item.key"
+          :disabled="busy"
+          :title="item.labelPath"
           type="button"
-          class="group flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors duration-150 hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          class="group flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-3.5 disabled:cursor-wait text-left transition-colors duration-150 hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           @click="emit('select', item.seed, item.labelPath)"
         >
           <div class="flex min-w-0 flex-1 items-center gap-3.5">
-            <div
-              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-              :class="item.colorClass"
+            <component
+              :is="item.sourceType === 'installed' ? AppWindow : item.sourceType === 'shortcut' ? SquareArrowOutUpRight : Activity"
+              class="size-10 shrink-0 rounded-xl bg-brand-soft p-2.5 stroke-[1.75] text-brand"
               aria-hidden="true"
-            >
-              {{ item.monogram }}
-            </div>
-            <div class="min-w-0 flex-1 space-y-0.5">
+            />
+            <div class="min-w-0 flex-1 space-y-1">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="truncate text-sm font-semibold text-foreground">{{ item.name }}</span>
+                <span class="truncate text-[15px] font-semibold text-foreground">{{ item.name }}</span>
                 <Badge
                   v-if="item.badge"
                   :variant="item.badgeTone === 'warning' ? 'warning' : 'secondary'"
@@ -85,15 +87,8 @@ function localizedSubtitle(subtitle: string): string {
             </div>
           </div>
 
-          <span
-            class="inline-flex shrink-0 items-center gap-0.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-150"
-            :class="
-              idx === 0
-                ? 'bg-brand-soft text-brand group-hover:bg-brand group-hover:text-brand-foreground'
-                : 'text-muted-foreground group-hover:bg-accent group-hover:text-foreground'
-            "
-          >
-            <span>{{ t('查看残留') }}</span>
+          <span class="inline-flex shrink-0 items-center gap-1 rounded-md px-3 py-2 text-[13px] font-medium text-brand transition-colors group-hover:bg-brand-soft group-focus-visible:bg-brand-soft">
+            {{ t('检查关联项') }}
             <ChevronRight class="h-3.5 w-3.5 stroke-[1.9] transition-transform duration-150 group-hover:translate-x-0.5" />
           </span>
         </button>

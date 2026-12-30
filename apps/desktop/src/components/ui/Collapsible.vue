@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { type HTMLAttributes } from 'vue'
+import { type HTMLAttributes, ref } from 'vue'
 import { AnimatePresence, Motion } from 'motion-v'
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from 'reka-ui'
 import { MOTION_EXPAND } from '@/lib/motion'
@@ -8,12 +8,17 @@ import { cn } from '@/lib/utils'
 const props = defineProps<{
   open: boolean
   class?: HTMLAttributes['class']
+  reveal?: boolean
   contentClass?: HTMLAttributes['class']
 }>()
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
 }>()
+const content = ref<HTMLElement>()
+function revealContent() {
+  if (props.open && props.reveal) content.value?.scrollIntoView({ block: 'nearest' })
+}
 </script>
 
 <template>
@@ -33,9 +38,10 @@ const emit = defineEmits<{
           :animate="{ height: 'auto', opacity: 1 }"
           :exit="{ height: 0, opacity: 0 }"
           :transition="MOTION_EXPAND"
+          @animation-complete="revealContent"
           class="overflow-hidden"
         >
-          <div :class="props.contentClass">
+          <div ref="content" class="scroll-my-4" :class="props.contentClass">
             <slot />
           </div>
         </Motion>

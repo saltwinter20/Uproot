@@ -47,7 +47,7 @@ function guardClose(ev: Event) {
             :animate="{ opacity: 1 }"
             :exit="{ opacity: 0 }"
             :transition="MOTION_FAST"
-            :class="cn('fixed inset-0 z-40 bg-black/50 backdrop-blur-[3px]', overlayClass)"
+            :class="cn('fixed inset-0 z-40 bg-canopy/55 backdrop-blur-[5px]', overlayClass)"
           />
         </DialogOverlay>
       </AnimatePresence>
@@ -70,7 +70,7 @@ function guardClose(ev: Event) {
               :transition="MOTION_SPRING_GENTLE"
               :class="
                 cn(
-                  'pointer-events-auto relative flex w-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-[0_18px_50px_rgba(0,0,0,0.24)] focus:outline-none dark:shadow-[0_20px_60px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.06)]',
+                  'pointer-events-auto relative flex w-full flex-col overflow-hidden rounded-2xl bg-card text-card-foreground shadow-[0_24px_68px_rgba(3,17,27,0.32)] focus:outline-none',
                   contentClass,
                 )
               "

@@ -47,11 +47,11 @@ const emit = defineEmits<{
       :animate="{ opacity: 1, x: 0, scale: 1 }"
       :exit="{ opacity: 0, x: 10, scale: 0.98 }"
       :transition="MOTION_FAST"
-      class="fixed right-5 top-16 z-50 w-full max-w-md shadow-xl"
+      class="shrink-0 px-6 py-1"
     >
-      <Alert variant="destructive" class="border bg-card shadow-lg">
+      <Alert variant="destructive" class="border bg-card py-2">
         <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
-        <div class="min-w-0 flex-1 break-all text-xs selectable">{{ errorMsg }}</div>
+        <div class="max-h-[15vh] min-w-0 flex-1 overflow-auto break-all text-xs selectable">{{ errorMsg }}</div>
         <button
           type="button"
           :aria-label="t('关闭')"

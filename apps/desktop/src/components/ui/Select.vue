@@ -93,7 +93,7 @@ function handleUpdate(val: unknown) {
               )
             "
           >
-            <SelectViewport class="p-1.5">
+            <SelectViewport class="max-h-[min(20rem,var(--reka-select-content-available-height))] max-w-[min(30rem,90vw)] p-1.5">
               <SelectItem
                 v-for="opt in props.options"
                 :key="opt.value"
@@ -102,7 +102,7 @@ function handleUpdate(val: unknown) {
                 class="relative flex cursor-pointer select-none items-center justify-between gap-3 rounded-lg py-2 pl-3 pr-8 text-xs outline-none transition-colors data-[disabled]:pointer-events-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:opacity-40"
               >
                 <div class="min-w-0 flex-1">
-                  <SelectItemText class="block truncate font-medium">{{ opt.label }}</SelectItemText>
+                  <SelectItemText class="block break-words font-medium [overflow-wrap:anywhere]">{{ opt.label }}</SelectItemText>
                   <div v-if="opt.meta" class="truncate font-mono text-[11px] text-muted-foreground">{{ opt.meta }}</div>
                 </div>
                 <SelectItemIndicator class="absolute right-2.5 flex items-center text-brand">

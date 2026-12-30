@@ -26,43 +26,6 @@ export interface UnifiedCandidate {
   badge?: string
   badgeTone?: 'warning' | 'muted' | 'info'
   sourceType: 'shortcut' | 'installed' | 'process'
-  monogram: string
-  colorClass: string
-}
-
-const MONOGRAM_PALETTES = [
-  'bg-gradient-to-br from-[#f97316] to-[#ef4444] text-white',
-  'bg-gradient-to-br from-[#8b5cf6] to-[#6366f1] text-white',
-  'bg-gradient-to-br from-[#3b82f6] to-[#2563eb] text-white',
-  'bg-gradient-to-br from-[#14b8a6] to-[#0d9488] text-white',
-  'bg-gradient-to-br from-[#ec4899] to-[#e11d48] text-white',
-  'bg-gradient-to-br from-[#0ea5e9] to-[#0284c7] text-white',
-]
-
-export function appMonogram(name: string): string {
-  const trimmed = name.trim()
-  if (!trimmed) return 'A'
-  if (/^360/.test(trimmed)) return '360'
-  const first = trimmed.slice(0, 1).toUpperCase()
-  return first
-}
-
-export function appColorClass(name: string): string {
-  const low = name.toLowerCase()
-  if (low.includes('roguebox') && !low.includes('导航') && !low.includes('notes')) {
-    return MONOGRAM_PALETTES[0] ?? 'bg-brand text-white'
-  }
-  if (low.includes('导航') || low.includes('notes')) {
-    return MONOGRAM_PALETTES[1] ?? 'bg-brand text-white'
-  }
-  if (low.includes('360')) {
-    return MONOGRAM_PALETTES[2] ?? 'bg-brand text-white'
-  }
-  let hash = 0
-  for (let i = 0; i < low.length; i += 1) {
-    hash = (hash * 31 + low.charCodeAt(i)) % 997
-  }
-  return MONOGRAM_PALETTES[hash % MONOGRAM_PALETTES.length] ?? 'bg-brand text-white'
 }
 
 export function baseName(path: string): string {
@@ -73,7 +36,7 @@ export function baseName(path: string): string {
 export function looksLikePath(raw: string): boolean {
   const s = raw.trim()
   if (!s) return false
-  return /^[a-zA-Z]:[\\/]/.test(s) || /^\/.+/.test(s) || /\.(lnk|url|exe|msi)$/i.test(s)
+  return /^[a-zA-Z]:[\\/]/.test(s) || /^\/.+/.test(s) || s.startsWith('\\\\')
 }
 
 export function buildUnifiedCandidates(
@@ -102,12 +65,7 @@ export function buildUnifiedCandidates(
       const isRunning =
         !isUrl &&
         (runningPaths.has(targetLow) || (targetLeaf.endsWith('.exe') && runningExeNames.has(targetLeaf)))
-      const subtitle = isUrl
-        ? '网页广告快捷方式'
-        : isRunning
-          ? '桌面快捷方式 · 后台正在运行'
-          : '桌面快捷方式'
-      const glyph = isUrl && name.includes('导航') ? '导' : appMonogram(name)
+      const subtitle = isUrl ? '网页快捷方式' : '桌面快捷方式'
       items.push({
         key: `sc:${sc.path}`,
         seed: { kind: 'shortcut', path: sc.path },
@@ -117,21 +75,15 @@ export function buildUnifiedCandidates(
         badge: isRunning ? '后台运行中' : sc.is_public_desktop ? '公共桌面' : undefined,
         badgeTone: isRunning ? 'warning' : 'muted',
         sourceType: 'shortcut',
-        monogram: glyph,
-        colorClass: appColorClass(name),
       })
     }
   }
 
   if (filterType === 'all' || filterType === 'installed') {
     for (const app of data.installed_apps) {
-      const alreadyShortcut =
-        filterType === 'all' &&
-        items.some((i) => i.name.toLowerCase() === app.display_name.toLowerCase().replace(/\s+[\d.]+$/, ''))
-      if (alreadyShortcut) continue
       const subtitleParts = ['已安装程序']
       if (app.display_version) subtitleParts.push(`v${app.display_version}`)
-      else if (app.publisher) subtitleParts.push(app.publisher)
+      if (app.publisher) subtitleParts.push(app.publisher)
       items.push({
         key: `app:${app.registry_key}`,
         seed: {
@@ -144,18 +96,12 @@ export function buildUnifiedCandidates(
         name: app.display_name,
         subtitle: subtitleParts.join(' · '),
         sourceType: 'installed',
-        monogram: appMonogram(app.display_name),
-        colorClass: appColorClass(app.display_name),
       })
     }
   }
 
-  if (filterType === 'processes' || (filterType === 'all' && q.length > 0)) {
+  if (filterType === 'processes' || filterType === 'all') {
     for (const proc of data.processes) {
-      const alreadyListed =
-        filterType === 'all' &&
-        items.some((i) => i.name.toLowerCase().includes(proc.name.replace(/\.exe$/i, '').toLowerCase()))
-      if (alreadyListed) continue
       items.push({
         key: `proc:${proc.pid}:${proc.name}`,
         seed: {
@@ -170,8 +116,6 @@ export function buildUnifiedCandidates(
         badge: '后台运行中',
         badgeTone: 'warning',
         sourceType: 'process',
-        monogram: appMonogram(proc.name),
-        colorClass: appColorClass(proc.name),
       })
     }
   }

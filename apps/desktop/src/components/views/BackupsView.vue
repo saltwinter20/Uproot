@@ -1,117 +1,134 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Archive, ChevronDown, RefreshCw, RotateCcw } from 'lucide-vue-next'
-import Badge from '@/components/ui/Badge.vue'
+import { computed, ref, watch } from 'vue'
+import { ArrowRight, ChevronLeft, ChevronRight, Folder, FolderOpen, RefreshCw } from 'lucide-vue-next'
+import Mole from '@/components/ui/Mole.vue'
+import CopyPath from '@/components/ui/CopyPath.vue'
 import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import Collapsible from '@/components/ui/Collapsible.vue'
 import { t } from '@/lib/i18n'
 import { ARTIFACT_KIND_LABELS, type BackupSummary } from '@/types/uproot'
 
-defineProps<{
+const props = defineProps<{
   backups: BackupSummary[]
   loading: boolean
+  loadError: string
   busy: boolean
 }>()
 
 const emit = defineEmits<{
   refresh: []
+  report: []
   restore: [manifestPath: string]
 }>()
 
-const expandedIds = ref<Set<string>>(new Set())
-
-function setExpanded(id: string, open: boolean) {
-  const next = new Set(expandedIds.value)
-  if (open) next.add(id)
-  else next.delete(id)
-  expandedIds.value = next
-}
-
-function formatDate(iso: string): string {
+const selected = ref('')
+const current = computed(() => props.backups.find(b => b.manifest_id === selected.value) ?? props.backups[0])
+const index = computed(() => props.backups.findIndex(b => b === current.value))
+const newer = computed(() => props.backups[index.value - 1])
+const older = computed(() => props.backups[index.value + 1])
+const rail = ref<HTMLElement>()
+const products = computed(() => [...new Set(current.value?.items.map(i => i.product_name).filter(Boolean))].join('、'))
+watch(current, () => {
+  const button = rail.value?.children[index.value]
+  if (button) button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}, { flush: 'post' })
+function date(iso: string) {
   const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString()
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
 }
 </script>
 
 <template>
-  <Card class="mx-auto max-w-[960px] space-y-5 rounded-2xl p-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-      <div class="space-y-1">
-        <h2 class="text-base font-semibold text-foreground">{{ t('所有已保存的清理备份') }}</h2>
-        <p class="max-w-2xl text-sm text-muted-foreground">
-          {{ t('每次真实清理前都会在此保留恢复清单。即使开始了新任务，也可以随时回来查看和恢复。') }}
-        </p>
-      </div>
-      <Button variant="outline" :disabled="loading || busy" @click="emit('refresh')">
-        <RefreshCw :class="['h-4 w-4 stroke-[1.6]', loading && 'animate-spin']" />
-        {{ t('刷新备份列表') }}
+  <section class="mx-auto max-w-[1120px]" :class="{ populated: current }">
+    <header class="desk-heading">
+      <h1>{{ t('备份档案') }}</h1>
+      <Button variant="ghost" size="sm" :title="t('刷新备份列表')" :aria-label="t('刷新备份列表')" :disabled="loading || busy" @click="emit('refresh')">
+        <RefreshCw class="size-4" :class="loading && 'animate-spin'" />
       </Button>
-    </div>
-
-    <div v-if="loading && !backups.length" class="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-      <RefreshCw class="h-4 w-4 animate-spin" />
-      <span>{{ t('正在加载备份清单…') }}</span>
-    </div>
-
-    <div v-else-if="!backups.length" class="flex flex-col items-center gap-2 rounded-lg border border-dashed bg-muted/20 px-6 py-12 text-center">
-      <Archive class="h-8 w-8 stroke-[1.4] text-muted-foreground" />
-      <div class="text-sm font-medium text-foreground">{{ t('暂无备份记录') }}</div>
-      <div class="max-w-md text-xs text-muted-foreground">{{ t('执行一次真实清理后，会自动生成可恢复的备份清单并显示在这里。') }}</div>
-    </div>
-
-    <div v-else class="space-y-3">
-      <div
-        v-for="b in backups"
-        :key="b.manifest_id"
-        class="overflow-hidden rounded-lg border bg-card"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div class="min-w-0 flex-1 space-y-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="font-mono text-sm font-medium text-foreground tabular-nums">{{ formatDate(b.created_at) }}</span>
-              <Badge variant="secondary">{{ t('{count} 项', { count: b.items_count }) }}</Badge>
-              <Badge :variant="b.restore_point_created ? 'success' : 'outline'">
-                {{ b.restore_point_created ? t('含系统还原点') : t('无系统还原点') }}
-              </Badge>
-            </div>
-            <div class="truncate font-mono text-xs text-muted-foreground selectable">{{ b.manifest_path }}</div>
-          </div>
-          <div class="flex shrink-0 items-center gap-2">
-            <Button variant="ghost" size="sm" @click="setExpanded(b.manifest_id, !expandedIds.has(b.manifest_id))">
-              <span>{{ expandedIds.has(b.manifest_id) ? t('收起备份项') : t('查看备份项 ({count})', { count: b.items_count }) }}</span>
-              <ChevronDown
-                class="h-3.5 w-3.5 transition-transform duration-150"
-                :class="expandedIds.has(b.manifest_id) && 'rotate-180'"
-              />
-            </Button>
-            <Button variant="outline" size="sm" :disabled="busy" @click="emit('restore', b.manifest_path)">
-              <RotateCcw class="h-3.5 w-3.5 stroke-[1.6]" />
-              {{ t('恢复此备份') }}
-            </Button>
-          </div>
-        </div>
-
-        <Collapsible
-          :open="expandedIds.has(b.manifest_id)"
-          @update:open="(open) => setExpanded(b.manifest_id, open)"
-        >
-          <template #trigger>
-            <div class="hidden" aria-hidden="true" />
-          </template>
-          <div class="divide-y border-t bg-muted/25">
-            <div v-if="!b.items.length" class="px-4 py-3 text-xs text-muted-foreground">{{ t('未找到匹配项。') }}</div>
-            <div v-for="(item, idx) in b.items" :key="idx" class="flex items-center justify-between gap-3 px-4 py-2 text-xs">
-              <div class="min-w-0 flex-1 space-y-0.5">
-                <div class="truncate font-medium text-foreground">{{ item.display_name || item.target }}</div>
-                <div class="truncate font-mono text-muted-foreground selectable">{{ item.target }}</div>
-              </div>
-              <Badge variant="outline">{{ t(ARTIFACT_KIND_LABELS[item.kind]) }}</Badge>
-            </div>
-          </div>
-        </Collapsible>
+    </header>
+    <p v-if="loadError" role="alert" class="my-5 break-all text-sm text-destructive">{{ loadError }}</p>
+    <p v-else-if="loading && !current" role="status" class="py-16 text-center text-sm">{{ t('正在加载备份清单…') }}</p>
+    <div v-else-if="!current" class="empty-state sheet-turn">
+      <div class="archive-art" aria-hidden="true">
+        <Mole pose="archive" class="w-28" />
+        <span><FolderOpen class="size-5" />Uproot</span>
+      </div>
+      <div>
+        <h2 class="text-lg font-bold">{{ t('暂无备份记录') }}</h2>
+        <p class="mt-2 mb-5 text-sm leading-6 text-muted-foreground">{{ t('确认清理后，Uproot 会自动保存备份清单。届时你可以按时间查看记录，核对哪些项目能恢复。') }}</p>
+        <Button :disabled="busy" @click="emit('report')">{{ t('查看体检报告') }}<ArrowRight class="size-4" /></Button>
       </div>
     </div>
-  </Card>
+    <div v-if="backups.length > 1" class="flex items-center gap-3 py-1">
+      <button :aria-label="t('较新备份')" :disabled="!newer" @click="newer && (selected = newer.manifest_id)"><ChevronLeft /></button>
+      <div ref="rail" class="rail">
+        <button v-for="b in backups" :key="b.manifest_id" :aria-pressed="b === current" :title="b.created_at" @click="selected = b.manifest_id">
+          {{ date(b.created_at) }}
+          <component :is="b === current ? FolderOpen : Folder" class="size-8" />
+        </button>
+      </div>
+      <button :aria-label="t('较早备份')" :disabled="!older" @click="older && (selected = older.manifest_id)"><ChevronRight /></button>
+    </div>
+    <div v-if="current" class="folder">
+      <time :datetime="current.created_at">{{ date(current.created_at) }}</time>
+      <article :key="current.manifest_id" class="sheet-turn">
+        <header class="flex items-center gap-4">
+          <span class="font-mono font-bold text-brand">#{{ String(backups.length - index).padStart(3, '0') }}</span>
+          <h2 class="flex-1 truncate text-lg font-bold" :title="products">{{ products || t('清理备份') }} · {{ current.items_count }} {{ t('项') }}</h2>
+          <span class="case-stamp">{{ current.restore_point_created ? t('含还原点') : t('未创建还原点') }}</span>
+          <Mole pose="archive" class="w-[72px]" />
+        </header>
+        <div class="records">
+          <table class="paper-table">
+            <thead><tr><th class="w-1/2">{{ t('备份项目') }}</th><th class="w-[18%]">{{ t('类型') }}</th><th>{{ t('保存内容') }}</th></tr></thead>
+            <tbody class="selectable">
+              <tr v-for="(item, i) in current.items" :key="i">
+                <td><strong>{{ item.display_name || item.target }}</strong><p v-if="item.display_name !== item.target && item.display_name" class="truncate text-xs text-muted-foreground" :title="item.target">{{ item.target }}</p></td>
+                <td>{{ t(ARTIFACT_KIND_LABELS[item.kind]) }}</td>
+                <td :title="item.backup_file || ''">{{ item.backup_file?.split(/[\\/]/).pop() || t('仅清单记录') }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <footer class="mt-3 flex items-center gap-5 border-t pt-3">
+          <CopyPath :path="current.backup_dir" />
+          <Button :disabled="busy || loading" @click="emit('restore', current.manifest_path)">{{ t('核对恢复范围') }}<ArrowRight class="size-4" /></Button>
+        </footer>
+      </article>
+    </div>
+  </section>
 </template>
+
+<style scoped>
+button:not(:disabled) { cursor:pointer }
+button:disabled { opacity:.35 }
+.rail { flex:1; display:flex; overflow:auto; background:linear-gradient(var(--paper-rule),var(--paper-rule)) center calc(100% - 7px)/100% 2px no-repeat }
+.rail button { flex:0 0 auto; display:grid; justify-items:center; gap:4px; padding:4px 20px; font-size:12px; font-variant-numeric:tabular-nums }
+.rail svg { fill:#ffdc84; stroke-width:1.5; transition:transform .18s }
+.rail button:hover svg { transform:translateY(-3px) }
+.rail button:after { content:''; width:8px; height:8px; background:currentColor; border-radius:50% }
+.rail [aria-pressed=true] { color:var(--brand); font-weight:700 }
+.rail [aria-pressed=true] svg { fill:#bc9aff }
+/* Keep the heading and restore controls outside the scrolling records. */
+.populated { display:flex; flex-direction:column; max-height:calc(100cqh - 60px) }
+.populated > :not(.folder) { flex:none }
+.folder { display:flex; flex-direction:column; min-height:0; position:relative; margin-top:52px; background:#ffcf70; padding:10px; box-shadow:0 3px var(--foreground); isolation:isolate }
+.folder,.folder time,article,.folder:before { border:1.6px solid var(--foreground); border-radius:12px }
+.empty-state { display:flex; align-items:center; gap:48px; max-width:590px; margin:clamp(64px,18vh,215px) auto 0; padding-inline:12px }
+.archive-art { isolation:isolate; position:relative; flex:none; display:grid; justify-items:center; width:158px; padding-bottom:58px }
+.archive-art:before,.archive-art:after { content:''; position:absolute; bottom:5px; width:94%; height:84px; background:var(--brand-soft); border:1.5px solid; border-radius:9px; transform:rotate(-7deg); z-index:-1 }
+.archive-art:after { transform:rotate(5deg); background:var(--card); height:78px }
+.archive-art > span:not(.mole) { position:absolute; bottom:0; width:100%; display:flex; align-items:center; justify-content:center; gap:6px; height:72px; border:1.5px solid; border-radius:8px 8px 13px 13px; background:#ffd478; color:#24182f; font-weight:700; font-size:14px; box-shadow:0 3px currentColor }
+.archive-art .mole { transition:transform .23s }
+.empty-state:has(button:hover) .mole { transform:translateY(-6px) rotate(-4deg) }
+.folder time { position:absolute; bottom:calc(100% + 6px); left:30px; padding:6px 16px; background:#ffcf70; color:#24182f; font-size:13px; font-weight:650; border-radius:10px 10px 0 0; border-bottom:none }
+.folder:before { content:''; position:absolute; inset:-7px 24px 24px; background:var(--card); z-index:-1 }
+article { display:flex; flex-direction:column; min-height:0; background:var(--card); padding:0 20px 16px }
+article header, article footer { flex:none }
+article header { padding:4px 0 8px }
+.paper-table :is(th,td) { padding:8px 12px }
+@media (max-height:710px) {
+  .folder { margin-top:50px; padding:8px }
+  article { padding:0 14px 12px }
+  article header .mole { width:54px }
+}
+</style>

@@ -13,6 +13,7 @@ export interface StrengthOption {
 }
 
 const props = defineProps<{
+  disabled?: boolean
   modelValue: string
   options: StrengthOption[]
   layoutId: string
@@ -33,8 +34,9 @@ function handleUpdate(val: unknown) {
   <LayoutGroup :id="props.layoutId">
     <ToggleGroupRoot
       type="single"
+      :disabled="disabled"
       :model-value="props.modelValue"
-      class="inline-flex flex-wrap items-center gap-0.5 rounded-lg border bg-muted/65 p-1 text-xs dark:bg-black/30"
+      class="inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-secondary p-1 text-[13px]"
       @update:model-value="handleUpdate"
     >
       <ToggleGroupItem
@@ -43,7 +45,7 @@ function handleUpdate(val: unknown) {
         :value="opt.value"
         :class="
           cn(
-            'relative inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tabular-nums',
+            'relative inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tabular-nums',
             props.modelValue === opt.value
               ? 'text-foreground'
               : 'text-muted-foreground hover:text-foreground',
@@ -54,7 +56,7 @@ function handleUpdate(val: unknown) {
           v-if="props.modelValue === opt.value"
           :layout-id="`${props.layoutId}-pill`"
           :transition="MOTION_SPRING_SNAPPY"
-          class="surface-raised pointer-events-none absolute inset-0 rounded-md bg-card shadow-[0_1px_2px_rgba(17,24,39,0.08)] dark:bg-[#272e3b] dark:ring-1 dark:ring-white/10"
+          class="pointer-events-none absolute inset-0 rounded-lg bg-card shadow-[0_1px_4px_rgba(6,30,45,0.10)] dark:bg-accent"
         />
         <span class="relative z-10 inline-flex items-center gap-1.5">
           <span>{{ opt.label }}</span>

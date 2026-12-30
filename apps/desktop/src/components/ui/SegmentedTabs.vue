@@ -40,7 +40,7 @@ function handleUpdate(val: unknown) {
       <TabsList
         :class="
           cn(
-            'inline-flex flex-wrap items-center gap-0.5 rounded-lg border bg-muted/65 p-1 text-xs dark:bg-black/30',
+            'inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-secondary p-1 text-[13px]',
             props.listClass,
           )
         "
@@ -52,7 +52,7 @@ function handleUpdate(val: unknown) {
           :disabled="item.disabled"
           :class="
             cn(
-              'relative inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 tabular-nums',
+              'relative inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 tabular-nums',
               props.size === 'sm' ? 'h-7 px-3' : 'h-8 px-3.5',
               props.modelValue === item.value
                 ? item.danger
@@ -69,10 +69,10 @@ function handleUpdate(val: unknown) {
             :transition="MOTION_SPRING_SNAPPY"
             :class="
               cn(
-                'pointer-events-none absolute inset-0 rounded-md',
+                'pointer-events-none absolute inset-0 rounded-lg',
                 item.danger
                   ? 'bg-destructive shadow-[0_1px_2px_rgba(201,55,44,0.28)]'
-                  : 'surface-raised bg-card shadow-[0_1px_2px_rgba(17,24,39,0.08)] dark:bg-[#272e3b] dark:ring-1 dark:ring-white/10',
+                  : 'bg-card shadow-[0_1px_4px_rgba(6,30,45,0.10)] dark:bg-accent',
               )
             "
           />

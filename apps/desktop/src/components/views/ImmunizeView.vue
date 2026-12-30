@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { AlertTriangle, ChevronDown, FolderOpen, RotateCcw, ShieldCheck } from 'lucide-vue-next'
+import { ArrowRight, Package, ClipboardCheck, Ban, AlertTriangle, ChevronDown, FolderOpen, RotateCcw, ShieldCheck } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
+import Mole from '@/components/ui/Mole.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
 import Collapsible from '@/components/ui/Collapsible.vue'
 import ScrollArea from '@/components/ui/ScrollArea.vue'
 import SegmentedTabs, { type SegmentedTabItem } from '@/components/ui/SegmentedTabs.vue'
 import Select, { type SelectOption } from '@/components/ui/Select.vue'
+import { hasValidImmunizeSelection, parseThumbprints } from '@/lib/workbench'
 import { eventInputValue } from '@/lib/events'
 import { t } from '@/lib/i18n'
 import type {
@@ -63,9 +64,12 @@ const packOptions = computed<SelectOption[]>(() =>
   })),
 )
 
+const validSelection = computed(() =>
+  hasValidImmunizeSelection(props.applocker, props.wdac, parseThumbprints(props.thumbprints)),
+)
 const modeItems = computed<SegmentedTabItem[]>(() => [
-  { value: 'audit', label: t('先观察记录（推荐）') },
-  { value: 'enforce', label: t('直接拦截启动'), danger: true },
+  { value: 'audit', disabled: props.busy, label: t('仅记录（推荐）') },
+  { value: 'enforce', disabled: props.busy, label: t('直接拦截'), danger: true },
 ])
 
 function modeLabel(mode: ImmunizationMode): string {
@@ -78,17 +82,8 @@ function handleModeChange(val: string) {
 </script>
 
 <template>
-  <Card class="space-y-5 rounded-2xl p-6">
-    <div class="space-y-1">
-      <h2 class="text-base font-semibold text-foreground">{{ t('防复活策略（阻止再次启动/安装）') }}</h2>
-      <p class="max-w-3xl text-sm text-muted-foreground">
-        {{ t('默认使用') }} <strong class="font-medium text-foreground">Audit</strong> {{ t('模式生成策略供核验，不硬编码未验证证书指纹。请先在 Windows 实机用') }}
-        <code class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">uproot-cli immunize extract-cert</code> {{ t('提取真实指纹。') }}
-      </p>
-    </div>
-
-    <!-- Active policy banner (shows target-specific OR rule-pack policy cleanly) -->
-    <Alert :variant="stateInfo?.state.active ? 'success' : 'default'">
+  <div class="space-y-4 [overflow-wrap:anywhere]">
+    <Alert v-if="stateInfo?.state.active" variant="success">
       <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
       <div class="flex flex-1 flex-wrap items-center justify-between gap-3 text-xs">
         <div class="space-y-1 selectable">
@@ -133,41 +128,23 @@ function handleModeChange(val: string) {
       </Button>
     </div>
 
-    <div v-if="rulePacks.length > 0" class="max-w-md space-y-2 text-sm">
-      <label class="block text-xs font-medium text-secondary-foreground">{{ t('按规则包生成') }}</label>
-      <Select
-        :model-value="rulePackId"
-        :options="packOptions"
-        :placeholder="t('请选择规则包')"
-        :disabled="busy"
-        @update:model-value="emit('update:rulePackId', $event)"
-      />
+    <div class="checkpoint" :class="{ blocked: mode === 'enforce' }">
+      <div class="briefcase">
+        <Package class="size-7" />
+        <Select :model-value="rulePackId" :options="packOptions" :placeholder="t('请选择规则包')" :disabled="busy" @update:model-value="emit('update:rulePackId', $event)" />
+      </div>
+      <div class="route"><ArrowRight /></div>
+      <div class="gate"><Mole pose="guard" class="w-[54%]" /><i /></div>
+      <div class="route"><ArrowRight /></div>
+      <div class="note">
+        <Ban v-if="mode === 'enforce'" class="size-8 text-destructive" />
+        <ClipboardCheck v-else class="size-8 text-brand" />
+        {{ mode === 'enforce' ? t('阻止启动') : t('允许启动并记录') }}
+      </div>
     </div>
-
-    <div class="grid gap-5 sm:grid-cols-2">
-      <div class="space-y-2">
-        <label class="block text-xs font-medium text-secondary-foreground">{{ t('执行模式') }}</label>
-        <SegmentedTabs
-          :model-value="mode"
-          :items="modeItems"
-          layout-id="immunize-mode"
-          @update:model-value="handleModeChange"
-        />
-      </div>
-
-      <div class="space-y-2">
-        <label class="block text-xs font-medium text-secondary-foreground">{{ t('策略模块') }}</label>
-        <div class="flex flex-wrap items-center gap-5 pt-2 text-sm text-foreground">
-          <label class="flex cursor-pointer items-center gap-2">
-            <Checkbox :model-value="applocker" @update:model-value="(v) => emit('update:applocker', v)" />
-            <span class="font-mono text-xs">AppLocker XML</span>
-          </label>
-          <label class="flex cursor-pointer items-center gap-2">
-            <Checkbox :model-value="wdac" @update:model-value="(v) => emit('update:wdac', v)" />
-            <span class="font-mono text-xs">WDAC Supplemental XML</span>
-          </label>
-        </div>
-      </div>
+    <div class="mx-auto w-fit text-center">
+      <SegmentedTabs :model-value="mode" :items="modeItems" layout-id="immunize-mode" @update:model-value="handleModeChange" />
+      <p class="mt-3 text-sm text-muted-foreground">{{ mode === 'audit' ? t('只记录匹配行为，不会拦截程序。') : t('启用后，匹配规则的程序将无法启动。') }}</p>
     </div>
 
     <Alert v-if="mode === 'enforce'" variant="warning" class="py-2 text-xs">
@@ -177,7 +154,7 @@ function handleModeChange(val: string) {
 
     <!-- Collapsible advanced cert thumbprint & XML tools (reka-ui Collapsible + motion-v) -->
     <div class="overflow-hidden rounded-lg border bg-muted/25">
-      <Collapsible :open="showAdvanced" @update:open="showAdvanced = $event">
+      <Collapsible reveal :open="showAdvanced" @update:open="showAdvanced = $event">
         <template #trigger>
           <button
             type="button"
@@ -189,6 +166,20 @@ function handleModeChange(val: string) {
         </template>
         <div class="space-y-4 border-t px-4 py-4">
           <div class="space-y-2">
+            <label class="block text-xs font-medium text-secondary-foreground">{{ t('策略模块') }}</label>
+            <div class="flex flex-wrap items-center gap-5 pt-2 text-sm text-foreground">
+              <label class="flex cursor-pointer items-center gap-2">
+                <Checkbox :disabled="busy" :model-value="applocker" @update:model-value="(v) => emit('update:applocker', v)" />
+                <span class="font-mono text-xs">AppLocker XML</span>
+              </label>
+              <label class="flex cursor-pointer items-center gap-2">
+                <Checkbox :disabled="busy" :model-value="wdac" @update:model-value="(v) => emit('update:wdac', v)" />
+                <span class="font-mono text-xs">WDAC Supplemental XML</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="space-y-2">
             <label class="block text-xs font-medium text-secondary-foreground">{{ t('从真实已签名样本提取证书指纹') }}</label>
             <div class="flex flex-wrap gap-2 sm:flex-nowrap">
               <input
@@ -196,7 +187,7 @@ function handleModeChange(val: string) {
                 @input="emit('update:certFilePath', eventInputValue($event))"
                 type="text"
                 :placeholder="t('例如 C:\\Downloads\\360se_setup.exe')"
-                class="h-9 flex-1 rounded-lg border border-input bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground selectable focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring"
+                class="h-9 min-w-0 flex-1 rounded-lg border border-input bg-card px-3 font-mono text-xs text-foreground placeholder:text-muted-foreground selectable focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring"
               />
               <Button variant="outline" :disabled="busy" @click="emit('browse-cert')">
                 <FolderOpen class="h-4 w-4 stroke-[1.6]" />
@@ -211,6 +202,7 @@ function handleModeChange(val: string) {
           <div class="space-y-2">
             <label class="block text-xs font-medium text-secondary-foreground">{{ t('已核验的证书指纹（SHA-1 / SHA-256，可选，逗号或换行分隔）') }}</label>
             <textarea
+              :disabled="busy"
               :value="thumbprints"
               @input="emit('update:thumbprints', eventInputValue($event))"
               rows="2"
@@ -227,10 +219,12 @@ function handleModeChange(val: string) {
       <span>{{ t('预览已过期：设置已更改，请重新生成预览后再应用。') }}</span>
     </Alert>
 
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+    <div class="action-strip">
+      <p v-if="!preview || previewStale">{{ !validSelection ? t('请至少勾选 AppLocker 或 WDAC 其中一个策略模块，或填写证书指纹。') : t('当前为草稿，预览后再决定是否启用。') }}</p>
       <div class="flex flex-wrap items-center gap-2">
-        <Button variant="outline" :disabled="busy" @click="emit('preview')">{{ t('生成策略 XML 预览') }}</Button>
+        <Button :variant="preview && !previewStale ? 'outline' : 'default'" :disabled="busy || !rulePackId || !validSelection" @click="emit('preview')">{{ t('预览防护策略') }}<ArrowRight class="size-4" /></Button>
         <Button
+          v-if="preview && !previewStale"
           :variant="mode === 'enforce' ? 'destructive' : 'default'"
           :disabled="busy || (!!preview && previewStale)"
           @click="emit('apply')"
@@ -238,30 +232,43 @@ function handleModeChange(val: string) {
           {{ t('应用策略防护 (UAC)') }}
         </Button>
       </div>
-      <Button v-if="preview" variant="ghost" size="sm" @click="showXml = !showXml">
+      <Button v-if="preview" variant="ghost" size="sm" :aria-expanded="showXml" @click="showXml = !showXml">
         <span>{{ showXml ? t('隐藏 XML') : t('查看 XML') }}</span>
         <ChevronDown class="h-3.5 w-3.5 transition-transform duration-150" :class="showXml && 'rotate-180'" />
       </Button>
     </div>
 
-    <Collapsible v-if="preview" :open="showXml" @update:open="showXml = $event">
+    <Collapsible v-if="preview" reveal :open="showXml" @update:open="showXml = $event">
       <template #trigger>
         <div class="hidden" aria-hidden="true" />
       </template>
       <div class="space-y-3 pt-1">
         <div v-if="preview.applocker_xml" class="space-y-2">
           <div class="text-xs font-medium text-muted-foreground">{{ t('AppLocker Policy XML') }}</div>
-          <ScrollArea horizontal viewport-class="max-h-56">
-            <pre class="rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.applocker_xml }}</pre>
+          <ScrollArea viewport-class="max-h-56">
+            <pre class="whitespace-pre-wrap break-all rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.applocker_xml }}</pre>
           </ScrollArea>
         </div>
         <div v-if="preview.wdac_xml" class="space-y-2">
           <div class="text-xs font-medium text-muted-foreground">{{ t('WDAC Supplemental Policy XML') }}</div>
-          <ScrollArea horizontal viewport-class="max-h-56">
-            <pre class="rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.wdac_xml }}</pre>
+          <ScrollArea viewport-class="max-h-56">
+            <pre class="whitespace-pre-wrap break-all rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.wdac_xml }}</pre>
           </ScrollArea>
         </div>
       </div>
     </Collapsible>
-  </Card>
+  </div>
 </template>
+<style scoped>
+.checkpoint { display:flex; align-items:center; justify-content:center; padding:clamp(36px,7vh,84px) 4% clamp(24px,5vh,56px); font-size:14px; font-weight:600; background:radial-gradient(color-mix(in srgb,var(--paper-rule) 42%,transparent) .8px, transparent 1px) 50%/16px 16px; }
+.briefcase,.note { width:27%; min-width:0; display:grid; justify-items:center; grid-template-columns:minmax(0,1fr); gap:10px; position:relative; padding:14px; border:2px solid; border-radius:12px; background:var(--brand-soft); box-shadow:0 3px var(--foreground) }
+.note { width:20%; background:var(--card); transform:rotate(3deg); padding:22px 8px }
+.briefcase:before,.note:before { content:''; position:absolute; bottom:100%; width:36%; height:16px; border:2px solid; border-radius:6px 6px 0 0 }
+.note:before { bottom:calc(100% - 6px); border-radius:4px; background:#ffda77 }
+.route { flex:1; border-top:2px dashed var(--brand); position:relative; margin:0 14px; color:var(--brand) }
+.route svg { position:absolute; top:-13px; right:-4px }
+.gate { position:relative; width:25%; max-width:255px; border-bottom:2px solid }
+.gate i { position:absolute; left:42%; bottom:0; height:53%; width:11%; border:2px solid; background:#ffd56f; border-radius:6px 6px 0 0 }
+.gate i:before { content:''; position:absolute; left:10%; top:6px; width:540%; height:16px; background:repeating-linear-gradient(-55deg,#6944d9 0 12px,#fff 12px 22px); border:2px solid; border-radius:5px; transform-origin:8px 50%; transform:rotate(-50deg); transition:transform .42s cubic-bezier(.3,.8,.3,1.12) }
+.blocked i:before { transform:rotate(0) }
+</style>

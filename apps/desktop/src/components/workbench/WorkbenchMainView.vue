@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { ref, watch } from 'vue'
 import { AlertTriangle } from 'lucide-vue-next'
+import Button from '@/components/ui/Button.vue'
 import Alert from '@/components/ui/Alert.vue'
 import CleanupCompletionCard from '@/components/workbench/CleanupCompletionCard.vue'
-import CleanupSummaryCard from '@/components/workbench/CleanupSummaryCard.vue'
+import Switch from '@/components/ui/Switch.vue'
+import detective from '@/assets/detective.webp'
 import EvidenceDrawer from '@/components/workbench/EvidenceDrawer.vue'
 import FindingsList from '@/components/workbench/FindingsList.vue'
 import TargetImmunizeCard from '@/components/workbench/TargetImmunizeCard.vue'
@@ -26,27 +29,21 @@ import type {
 import type {
   CleanupResultGroup,
   EffectiveStrength,
-  EntryMode,
   FindingStats,
-  PickerTab,
   RemoveSummary,
   Strength,
 } from '@/types/view'
 
-defineProps<{
-  entryMode: EntryMode
+const props = defineProps<{
   targetPathInput: string
   dragActive: boolean
   busy: boolean
   isDemoMode: boolean
   rulePacks: RulePackSummary[]
-  pickerTab: PickerTab
-  pickerQuery: string
   pickerLoading: boolean
   pickerData: TargetCandidateList | null
   scanReport: ScanReport | null
   cleanupPlan: CleanupPlan | null
-  dryRunReady: boolean
   removeReport: RemoveReport | null
   verifyReport: VerifyReport | null
   targetAnalysis: TargetAnalysis | null
@@ -71,24 +68,18 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
-  'switch-mode': [mode: EntryMode]
   'update:targetPathInput': [value: string]
   'update:dragActive': [value: boolean]
   'browser-drop': [ev: DragEvent]
   'analyze-target': [path: string]
   'browse-target': [kind: 'file' | 'folder']
-  'use-example': []
   'rule-scan': []
-  'update:pickerTab': [value: PickerTab]
-  'update:pickerQuery': [value: string]
   'refresh-picker': []
   'select-seed': [seed: TargetSeed, labelPath: string]
   'change-target': []
   'update:showCleanupDetails': [value: boolean]
   'retry-failed': []
   verify: []
-  preview: []
-  'open-preview': []
   'open-safemode': []
   'open-immunize': []
   'open-watch': []
@@ -109,6 +100,11 @@ const emit = defineEmits<{
   'inspect-finding': [finding: Finding]
   'update:auditDrawerOpen': [value: boolean]
 }>()
+// A preview may arrive before the page transition mounts this panel.
+const policyPanel = ref<HTMLElement>()
+watch([policyPanel, () => props.targetImmPreview], ([panel]) => {
+  panel?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 </script>
 
 <template>
@@ -116,26 +112,19 @@ const emit = defineEmits<{
     <!-- Screen 1: Minimalist Home -->
     <WorkbenchEntry
       v-if="!scanReport"
-      :entry-mode="entryMode"
       :target-path-input="targetPathInput"
       :drag-active="dragActive"
       :busy="busy"
       :is-demo-mode="isDemoMode"
       :rule-packs="rulePacks"
-      :picker-tab="pickerTab"
-      :picker-query="pickerQuery"
       :picker-loading="pickerLoading"
       :picker-data="pickerData"
-      @switch-mode="emit('switch-mode', $event)"
       @update:target-path-input="emit('update:targetPathInput', $event)"
       @update:drag-active="emit('update:dragActive', $event)"
       @browser-drop="emit('browser-drop', $event)"
       @analyze-target="emit('analyze-target', $event)"
       @browse-target="emit('browse-target', $event)"
-      @use-example="emit('use-example')"
       @rule-scan="emit('rule-scan')"
-      @update:picker-tab="emit('update:pickerTab', $event)"
-      @update:picker-query="emit('update:pickerQuery', $event)"
       @refresh-picker="emit('refresh-picker')"
       @select-seed="(seed, label) => emit('select-seed', seed, label)"
     />
@@ -166,28 +155,18 @@ const emit = defineEmits<{
         @restore-backup="emit('restore-backup')"
         @new-task="emit('new-task')"
       />
-
-      <div v-if="targetImmPreview && targetAnalysis" class="mx-auto max-w-[780px]">
-        <TargetImmunizeCard
-          :target-analysis="targetAnalysis"
-          :preview="targetImmPreview"
-          :preview-stale="targetImmPreviewStale"
-          :mode="targetImmMode"
-          :block-cert="targetBlockCert"
-          :state-info="immunizationStateInfo"
-          :busy="busy"
-          @update:mode="emit('update:targetImmMode', $event)"
-          @update:block-cert="emit('update:targetBlockCert', $event)"
-          @regenerate="emit('preview-target-immunize')"
-          @apply="emit('apply-target-imm')"
-          @rollback="emit('rollback-imm')"
-          @close="emit('close-target-imm')"
-        />
-      </div>
     </div>
 
     <!-- Screen 2 & Screen 3: Calm Review Workbench + Slide-over Audit Drawer -->
-    <div v-else class="mx-auto max-w-[1180px] space-y-4">
+    <div v-else class="review mx-auto max-w-[1180px] space-y-3">
+      <div class="desk-heading pb-0!">
+        <img :src="detective" alt="" class="w-16" />
+        <h1>{{ t('核对清理项') }}</h1>
+        <label v-if="stats.removable" class="ml-auto flex cursor-pointer items-center gap-2 text-xs">
+          {{ t('优先调用软件自带卸载器') }}
+          <Switch :model-value="runUninstallers" :disabled="busy" @update:model-value="emit('update:runUninstallers', $event)" />
+        </label>
+      </div>
       <TargetSummaryCard
         :scan-report="scanReport"
         :target-analysis="targetAnalysis"
@@ -205,7 +184,7 @@ const emit = defineEmits<{
         @rule-scan="emit('rule-scan')"
       />
 
-      <Alert v-if="scanReport.warnings.length" variant="warning" class="rounded-xl py-2.5">
+      <Alert v-if="scanReport.warnings.length" variant="warning" class="max-h-24 overflow-auto rounded-xl py-2.5 [overflow-wrap:anywhere]">
         <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
         <div class="space-y-0.5 text-xs">
           <div class="font-medium">{{ t('扫描提示（{count} 条）', { count: scanReport.warnings.length }) }}</div>
@@ -215,22 +194,27 @@ const emit = defineEmits<{
         </div>
       </Alert>
 
-      <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-        <div :class="auditDrawerOpen ? 'lg:col-span-7' : 'lg:col-span-8'">
+      <div v-if="!scanReport.findings.length" class="space-y-2 rounded-lg border bg-card p-8 text-center">
+        <h3 class="font-semibold">{{ t('本次未发现关联项') }}</h3>
+        <p class="text-sm text-muted-foreground">{{ t('无需清理。你可以返回列表检查其他软件。') }}</p>
+        <Button variant="outline" :disabled="busy" @click="emit('change-target')">{{ t('返回软件列表') }}</Button>
+      </div>
+      <div v-else class="review-grid grid min-h-[240px] flex-1 gap-4" :class="auditDrawerOpen ? 'grid-cols-[minmax(0,1fr)_42%]' : 'grid-cols-1'">
+        <div class="min-w-0 scroll-pt-11 overflow-auto rounded-2xl border border-input bg-card">
           <FindingsList
             :findings="scanReport.findings"
             :target-analysis="targetAnalysis"
             :selected-ids="selectedIds"
             :active-finding-id="activeFinding?.id ?? null"
             :drawer-open="auditDrawerOpen"
-            :read-only="false"
+            :read-only="busy"
             @toggle-finding="(finding, checked) => emit('toggle-finding', finding, checked)"
             @toggle-category="(items, select) => emit('toggle-category', items, select)"
             @inspect-finding="emit('inspect-finding', $event)"
           />
         </div>
 
-        <div :class="auditDrawerOpen ? 'lg:col-span-5' : 'lg:col-span-4'">
+        <div v-if="auditDrawerOpen || !stats.removable" class="min-h-0 min-w-0">
           <EvidenceDrawer
             v-if="auditDrawerOpen"
             :open="auditDrawerOpen"
@@ -239,20 +223,33 @@ const emit = defineEmits<{
             :target-mode-active="targetModeActive"
             @update:open="emit('update:auditDrawerOpen', $event)"
           />
-          <CleanupSummaryCard
-            v-else
-            :selected-count="stats.selected"
-            :protected-count="stats.protected"
-            :has-preview="dryRunReady"
-            :run-uninstallers="runUninstallers"
-            :busy="busy"
-            @preview="emit('preview')"
-            @open-preview="emit('open-preview')"
-            @open-audit="emit('update:auditDrawerOpen', true)"
-            @toggle-uninstallers="emit('update:runUninstallers', !runUninstallers)"
-          />
+          <p v-else-if="!stats.removable" class="rounded-lg border bg-card p-4 text-sm">{{ t('找到的项目均受保护，无需清理。') }}</p>
         </div>
       </div>
     </div>
+    <div v-if="targetImmPreview && targetAnalysis" ref="policyPanel" class="mx-auto scroll-my-4 max-w-[780px]">
+      <TargetImmunizeCard
+        :target-analysis="targetAnalysis"
+        :preview="targetImmPreview"
+        :preview-stale="targetImmPreviewStale"
+        :mode="targetImmMode"
+        :block-cert="targetBlockCert"
+        :state-info="immunizationStateInfo"
+        :busy="busy"
+        @update:mode="emit('update:targetImmMode', $event)"
+        @update:block-cert="emit('update:targetBlockCert', $event)"
+        @regenerate="emit('preview-target-immunize')"
+        @apply="emit('apply-target-imm')"
+        @rollback="emit('rollback-imm')"
+        @close="emit('close-target-imm')"
+      />
+    </div>
   </div>
 </template>
+
+<style scoped>
+.review { height:calc(100cqh - 2 * var(--page-inset)); display:flex; flex-direction:column }
+.review > :not(.review-grid) { flex:none }
+.review-grid { grid-template-rows:minmax(0,1fr) }
+
+</style>

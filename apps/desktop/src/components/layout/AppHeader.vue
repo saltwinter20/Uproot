@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { AnimatePresence, LayoutGroup, Motion } from 'motion-v'
+import { LayoutGroup, Motion } from 'motion-v'
 import { Check, ChevronRight } from 'lucide-vue-next'
 import Tooltip from '@/components/ui/Tooltip.vue'
 import { t } from '@/lib/i18n'
-import { MOTION_FAST, MOTION_SPRING_SNAPPY } from '@/lib/motion'
+import { MOTION_SPRING_SNAPPY } from '@/lib/motion'
 
 defineProps<{
   title: string
@@ -11,7 +11,6 @@ defineProps<{
   steps: { n: number; label: string; enabled: boolean }[]
   workflowStep: number
   verifyStepWarning: boolean
-  toastMsg: string | null
 }>()
 
 const emit = defineEmits<{
@@ -20,33 +19,33 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <header class="relative grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 border-b bg-card px-6">
-    <div class="flex min-w-0 items-center">
+  <div :class="showStepper && 'flex h-12 shrink-0 items-center justify-center border-b bg-card'">
+    <div class="sr-only">
       <h1 class="truncate text-[15px] font-semibold text-foreground">
         {{ title }}
       </h1>
     </div>
 
-    <!-- Centered 4-step workflow bar matching approved mockups -->
     <div class="flex items-center justify-center">
       <LayoutGroup v-if="showStepper" id="header-stepper">
         <nav
-          class="hidden items-center gap-1 text-xs md:flex"
+          class="hidden items-center gap-2 text-[13px] md:flex"
           :aria-label="t('工作台步骤')"
         >
           <template v-for="(step, idx) in steps" :key="step.n">
-            <Tooltip :text="step.enabled ? t('点击返回或跳转对应步骤') : ''" side="bottom">
+            <Tooltip :text="step.enabled ? step.label : ''" side="bottom">
               <button
                 type="button"
                 :disabled="!step.enabled"
+                :aria-current="step.n === workflowStep ? 'step' : undefined"
                 @click="emit('select-step', step.n)"
                 :class="[
                   'relative flex items-center gap-2 rounded-full px-2.5 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  step.enabled ? 'cursor-pointer hover:bg-accent/70' : 'cursor-default opacity-65',
+                  step.enabled ? 'cursor-pointer hover:bg-accent/70' : 'cursor-default',
                 ]"
               >
                 <span
-                  class="relative z-10 flex h-5 w-5 items-center justify-center rounded-full font-mono text-[11px] font-semibold tabular-nums transition-colors"
+                  class="relative z-10 flex h-5 w-5 items-center justify-center rounded-full text-[12px] font-semibold tabular-nums transition-colors"
                   :class="
                     step.n < workflowStep
                       ? 'bg-success/14 text-success'
@@ -91,22 +90,5 @@ const emit = defineEmits<{
         </nav>
       </LayoutGroup>
     </div>
-
-    <div class="flex min-w-0 items-center justify-end">
-      <AnimatePresence mode="wait">
-        <Motion
-          v-if="toastMsg"
-          :key="toastMsg"
-          :initial="{ opacity: 0, y: -5, scale: 0.98 }"
-          :animate="{ opacity: 1, y: 0, scale: 1 }"
-          :exit="{ opacity: 0, y: -3, scale: 0.98 }"
-          :transition="MOTION_FAST"
-          class="flex max-w-[280px] items-center gap-2 rounded-full border bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground xl:max-w-xs"
-        >
-          <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
-          <span class="truncate">{{ toastMsg }}</span>
-        </Motion>
-      </AnimatePresence>
-    </div>
-  </header>
+  </div>
 </template>

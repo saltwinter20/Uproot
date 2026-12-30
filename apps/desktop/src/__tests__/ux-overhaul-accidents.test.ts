@@ -1,8 +1,11 @@
+import { reportRequests, rowsFor } from '@/lib/reportRows'
+import { checkSoftware } from '@/lib/checkup'
 import { ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   Finding,
   TargetAnalysis,
+  TargetCandidateList,
   TargetProfile,
   VerifyReport,
 } from '@/types/uproot'
@@ -307,5 +310,54 @@ describe('v0.5 UX overhaul accident guards', () => {
       expect(/[\u4e00-\u9fa5]/.test(translated), `Untranslated CJK for key: ${key} -> ${translated}`).toBe(false)
     }
     setLocale('zh-CN')
+  })
+})
+
+describe('PC checkup', () => {
+  const data: TargetCandidateList = {
+    installed_apps: [{
+      display_name: 'Example', display_version: null, registry_key: 'HKCU\\Example',
+      publisher: 'Example Ltd', install_location: 'C:\\Apps\\Example', install_date: null, uninstall_string: null,
+    }],
+    processes: [], shortcuts: [], warnings: [],
+    launches: [{ kind: 'run', name: 'Login', target: 'Login', path: 'C:\\Apps\\Example\\Agent.exe' }],
+  }
+
+  it('does not flag ordinary startup or missing metadata alone and correlates exact paths', () => {
+    expect(checkSoftware(data)).toEqual([])
+    const results = checkSoftware({ ...data, launches: [
+      ...data.launches,
+      { kind: 'task', name: 'Update', target: 'Update', path: 'c:\\apps\\EXAMPLE\\agent.exe' },
+      { kind: 'run', name: 'Other', target: 'Other', path: 'C:\\Apps\\ExampleOther\\Agent.exe' },
+    ] })
+    expect(results).toHaveLength(1)
+    expect(results[0]?.launches).toHaveLength(2)
+    const selections = new Set(results.flatMap(rowsFor).filter(r => r.kind !== 'installed_app').map(r => r.key))
+    expect(reportRequests(results, new Set())).toEqual([])
+    expect(reportRequests([...results, ...results], selections).map(r => r.selections)).toEqual([[
+      { kind: 'run_key', target: 'Login' },
+      { kind: 'scheduled_task', target: 'Update' },
+    ]])
+    expect(results[0]?.seed).toMatchObject({ kind: 'installed_app', registry_key: 'HKCU\\Example' })
+  })
+
+  it('distinguishes an out-of-place process from its Windows namesake and retains only the promotional domain', () => {
+    const process = { pid: 42, name: 'svchost.exe', parent_pid: null, signer: null, command_line: null }
+    const shortcut = { arguments: null, icon_location: null, signer: null, created_at: null, is_public_desktop: false }
+    const results = checkSoftware({
+      ...data,
+      processes: [
+        { ...process, executable_path: 'C:\\Windows\\System32\\svchost.exe' },
+        { ...process, pid: 43, executable_path: 'C:\\Users\\Alice\\Temp\\svchost.exe' },
+      ],
+      shortcuts: [
+        { ...shortcut, path: 'A.url', target_path: 'https://example.com/' },
+        { ...shortcut, path: 'B.url', target_path: 'https://ads.example.org/?key=private' },
+      ],
+    })
+    expect(results).toHaveLength(2)
+    expect(results[0]).toMatchObject({ priority: 'priority', seed: { kind: 'path', path: 'C:\\Users\\Alice\\Temp\\svchost.exe' } })
+    expect(results[1]).toMatchObject({ host: 'ads.example.org', seed: { kind: 'shortcut', path: 'B.url' } })
+    expect(JSON.stringify(results)).not.toContain('private')
   })
 })

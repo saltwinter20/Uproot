@@ -59,7 +59,7 @@ function handleModeChange(val: string) {
     :animate="{ opacity: 1, y: 0 }"
     :transition="MOTION_SPRING_GENTLE"
   >
-    <Card id="target-imm-preview" class="space-y-3 p-4">
+    <Card id="target-imm-preview" class="space-y-3 p-4 [overflow-wrap:anywhere]">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="space-y-0.5">
           <div class="text-sm font-semibold text-foreground">{{ t('策略防护预览 · {name}', { name: targetAnalysis.profile.display_name }) }}</div>
@@ -114,7 +114,7 @@ function handleModeChange(val: string) {
         <button
           type="button"
           class="inline-flex cursor-pointer items-center gap-1 font-medium text-secondary-foreground hover:text-foreground"
-          @click="showXml = !showXml"
+          :aria-expanded="showXml" @click="showXml = !showXml"
         >
           <span>{{ showXml ? t('隐藏 XML') : t('查看 XML') }}</span>
           <ChevronDown class="h-3.5 w-3.5 transition-transform duration-150" :class="showXml && 'rotate-180'" />
@@ -125,16 +125,16 @@ function handleModeChange(val: string) {
         {{ t('已包含在当前预览中的阻断指纹：{count} 个', { count: preview.thumbprints.length }) }}
       </div>
 
-      <Collapsible :open="showXml" @update:open="showXml = $event">
+      <Collapsible reveal :open="showXml" @update:open="showXml = $event">
         <template #trigger>
           <div class="hidden" aria-hidden="true" />
         </template>
         <div class="space-y-2 pt-1">
-          <ScrollArea v-if="preview.applocker_xml" horizontal viewport-class="max-h-36">
-            <pre class="rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.applocker_xml }}</pre>
+          <ScrollArea v-if="preview.applocker_xml" viewport-class="max-h-36">
+            <pre class="whitespace-pre-wrap break-all rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.applocker_xml }}</pre>
           </ScrollArea>
-          <ScrollArea v-if="preview.wdac_xml" horizontal viewport-class="max-h-28">
-            <pre class="rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.wdac_xml }}</pre>
+          <ScrollArea v-if="preview.wdac_xml" viewport-class="max-h-28">
+            <pre class="whitespace-pre-wrap break-all rounded-lg border bg-muted/45 p-3 font-mono text-xs text-foreground selectable">{{ preview.wdac_xml }}</pre>
           </ScrollArea>
         </div>
       </Collapsible>

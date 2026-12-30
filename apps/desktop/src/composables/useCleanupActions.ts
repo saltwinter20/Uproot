@@ -5,6 +5,7 @@ import {
   executeCleanupPlan,
   restoreBackup,
   runVerify,
+  verifyCheckup,
 } from '@/lib/api'
 import { t } from '@/lib/i18n'
 import { computeRemoveSummary } from '@/lib/workbench'
@@ -158,10 +159,10 @@ export function useCleanupActions(deps: CleanupActionDeps) {
     deps.busyText.value = t('正在重新扫描并对比复检结果…')
     deps.errorMsg.value = null
     try {
-      deps.verifyReport.value = await runVerify(
-        deps.removeReport.value,
-        deps.verifyProfile.value ?? undefined,
-      )
+      const scan = deps.scanReport.value
+      deps.verifyReport.value = scan?.rule_packs.includes('checkup')
+        ? await verifyCheckup(deps.removeReport.value, scan)
+        : await runVerify(deps.removeReport.value, deps.verifyProfile.value ?? undefined)
       deps.showToast(t('复检对比已完成'))
     } catch (e) {
       deps.errorMsg.value = String(e)

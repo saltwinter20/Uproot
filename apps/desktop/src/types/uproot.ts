@@ -155,6 +155,8 @@ export interface RulePackSummary {
 }
 
 export interface BackupItemSummary {
+  product_name: string | null
+  backup_file: string | null
   kind: ArtifactKind
   target: string
   display_name: string | null
@@ -277,7 +279,15 @@ export interface ProcessRecord {
   signer: string | null
 }
 
+export interface LaunchEntry {
+  target: string
+  kind: 'run' | 'folder' | 'service' | 'task'
+  name: string
+  path: string
+}
+
 export interface TargetCandidateList {
+  launches: LaunchEntry[]
   shortcuts: ShortcutRecord[]
   installed_apps: InstalledAppRecord[]
   processes: ProcessRecord[]

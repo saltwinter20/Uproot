@@ -1,3 +1,7 @@
+mod checkup;
+mod icons;
+mod startup;
+
 #[cfg(windows)]
 use uproot_core::executor::short_id;
 use uproot_core::executor::{execute_plan, restore_from_manifest, ExecuteOptions};
@@ -59,6 +63,8 @@ struct RulePackSummary {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 struct BackupItemSummary {
+    product_name: Option<String>,
+    backup_file: Option<String>,
     kind: uproot_core::model::ArtifactKind,
     target: String,
     display_name: Option<String>,
@@ -131,6 +137,12 @@ fn list_backup_summaries(backup_root: &Path) -> Vec<BackupSummary> {
                     .and_then(|v| v.as_str())
                     .map(str::to_string);
                 BackupItemSummary {
+                    product_name: item
+                        .metadata
+                        .get("product_name")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned),
+                    backup_file: item.backup_file,
                     kind: item.kind,
                     target: item.target,
                     display_name,
@@ -210,6 +222,7 @@ struct TargetCandidateList {
     shortcuts: Vec<ShortcutRecord>,
     installed_apps: Vec<InstalledAppRecord>,
     processes: Vec<ProcessRecord>,
+    launches: Vec<startup::LaunchEntry>,
     warnings: Vec<String>,
 }
 
@@ -276,9 +289,9 @@ fn load_immunization_state() -> Result<Option<ImmunizationStateInfo>, String> {
     if !state_path.exists() {
         return Ok(None);
     }
-    let state = read_json::<ImmunizationState>(&state_path).ok();
-    Ok(state.map(|s| ImmunizationStateInfo {
-        state: s,
+    let state = read_json::<ImmunizationState>(&state_path).map_err(|e| e.to_string())?;
+    Ok(Some(ImmunizationStateInfo {
+        state,
         state_path: state_path.display().to_string(),
     }))
 }
@@ -940,7 +953,13 @@ fn analyze_target_cmd(path: String) -> Result<TargetAnalysis, String> {
 }
 
 #[tauri::command]
-fn analyze_target_seed_cmd(seed: TargetSeed) -> Result<TargetAnalysis, String> {
+async fn analyze_target_seed_cmd(seed: TargetSeed) -> Result<TargetAnalysis, String> {
+    tauri::async_runtime::spawn_blocking(move || analyze_seed(seed))
+        .await
+        .map_err(|e| format!("目标分析任务异常终止: {e}"))?
+}
+
+fn analyze_seed(seed: TargetSeed) -> Result<TargetAnalysis, String> {
     let adapter = default_adapter();
     let analysis = analyze_target(adapter.as_ref(), seed).map_err(|e| e.to_string())?;
     save_target_session(&analysis)?;
@@ -948,9 +967,16 @@ fn analyze_target_seed_cmd(seed: TargetSeed) -> Result<TargetAnalysis, String> {
 }
 
 #[tauri::command]
-fn list_target_candidates() -> Result<TargetCandidateList, String> {
+async fn list_target_candidates() -> Result<TargetCandidateList, String> {
+    tauri::async_runtime::spawn_blocking(collect_candidates)
+        .await
+        .map_err(|e| format!("读取软件列表失败: {e}"))?
+}
+
+fn collect_candidates() -> Result<TargetCandidateList, String> {
     let adapter = default_adapter();
     let (snapshot, warnings) = adapter.collect_snapshot().map_err(|e| e.to_string())?;
+    let launches = startup::collect(&snapshot);
     let shortcuts: Vec<ShortcutRecord> = snapshot
         .shortcuts
         .into_iter()
@@ -968,6 +994,7 @@ fn list_target_candidates() -> Result<TargetCandidateList, String> {
     let mut processes = snapshot.processes;
     processes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(TargetCandidateList {
+        launches,
         shortcuts,
         installed_apps,
         processes,
@@ -1220,6 +1247,9 @@ pub fn run() {
             analyze_target_cmd,
             analyze_target_seed_cmd,
             list_target_candidates,
+            icons::library_icons,
+            checkup::prepare_checkup,
+            checkup::verify_checkup,
             pick_path,
             run_target_verify,
             preview_target_immunization,

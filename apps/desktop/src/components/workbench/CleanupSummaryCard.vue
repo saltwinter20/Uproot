@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { CheckCircle2, ChevronRight, FileSearch, ShieldCheck } from 'lucide-vue-next'
+import { Motion } from 'motion-v'
+import { MOTION_FAST } from '@/lib/motion'
+import Switch from '@/components/ui/Switch.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Separator from '@/components/ui/Separator.vue'
@@ -22,42 +25,30 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <Card class="sticky top-0 space-y-5 rounded-2xl p-6">
-    <div class="space-y-2">
-      <div class="text-sm font-semibold text-foreground">{{ t('准备清理') }}</div>
-      <div class="flex items-baseline gap-2">
-        <span class="font-mono text-[40px] font-bold leading-none tracking-tight text-foreground tabular-nums">
-          {{ selectedCount }}
-        </span>
-        <span class="text-sm text-muted-foreground">{{ t('项已勾选') }}</span>
-      </div>
+  <Card class="space-y-5 rounded-2xl p-5">
+    <div class="flex items-baseline justify-between gap-2" aria-live="polite">
+      <h3 class="text-base font-semibold">{{ t('清理选项') }}</h3>
+      <Motion :key="selectedCount" :initial="{ opacity: 0, y: 3 }" :animate="{ opacity: 1, y: 0 }" :transition="MOTION_FAST" class="text-sm font-medium text-brand tabular-nums">
+        {{ t('已选 {count} 项', { count: selectedCount }) }}
+      </Motion>
     </div>
 
-    <div class="space-y-2.5 text-xs text-secondary-foreground">
+    <div class="space-y-3 text-[13px] text-secondary-foreground">
       <div class="flex items-start gap-2.5">
         <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.9] text-success" />
-        <span>{{ t('清理前自动生成备份，随时可还原') }}</span>
+        <span>{{ t('执行前会生成备份清单') }}</span>
       </div>
-      <button
-        type="button"
-        class="flex w-full cursor-pointer items-start gap-2.5 text-left transition-opacity hover:opacity-85"
-        @click="emit('toggle-uninstallers')"
-      >
-        <CheckCircle2
-          class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.9] transition-colors"
-          :class="runUninstallers ? 'text-success' : 'text-muted-foreground/45'"
-        />
-        <span :class="!runUninstallers && 'line-through opacity-60'">
-          {{ t('优先调用软件自带卸载器') }}
-        </span>
-      </button>
+      <label class="flex cursor-pointer items-center justify-between gap-3 border-y py-3 text-[13px]">
+        {{ t('优先调用软件自带卸载器') }}
+        <Switch :model-value="runUninstallers" :disabled="busy" @update:model-value="emit('toggle-uninstallers')" />
+      </label>
       <div class="flex items-start gap-2.5">
         <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.9] text-success" />
         <span>
           {{
             protectedCount > 0
               ? t('{count} 项受保护数据已自动跳过', { count: protectedCount })
-              : t('删除过程仅处理所选软件项')
+              : t('请取消勾选不确定的项目')
           }}
         </span>
       </div>
@@ -65,25 +56,15 @@ const emit = defineEmits<{
 
     <div class="space-y-2">
       <Button
-        v-if="hasPreview"
         size="lg"
-        class="h-12 w-full rounded-xl text-sm font-semibold"
+        class="h-11 w-full"
         :disabled="busy || selectedCount === 0"
-        @click="emit('open-preview')"
+        @click="hasPreview ? emit('open-preview') : emit('preview')"
       >
-        {{ t('预览并开始清理') }}
-      </Button>
-      <Button
-        v-else
-        size="lg"
-        class="h-12 w-full rounded-xl text-sm font-semibold"
-        :disabled="busy || selectedCount === 0"
-        @click="emit('preview')"
-      >
-        {{ t('预览并开始清理') }}
+        {{ t('预览清理方案') }} <ChevronRight class="size-4" />
       </Button>
       <p class="text-center text-xs text-muted-foreground">
-        {{ t('点击后先预览步骤，暂不修改系统') }}
+        {{ selectedCount ? t('预览不会删除任何内容') : t('请先勾选要清理的项目') }}
       </p>
     </div>
 

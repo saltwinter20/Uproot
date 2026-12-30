@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, watch, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import {
   applyImmunization,
   applyTargetImmunization,
@@ -52,6 +52,7 @@ export function useImmunization(deps: ImmunizationDeps) {
   const immThumbprints = ref('')
   const certFilePath = ref('')
   const extractedCert = ref<CertInfo | null>(null)
+  const stateRead = ref(false)
   const immunizationStateInfo = ref<ImmunizationStateInfo | null>(null)
   const immunizationState = computed(() => immunizationStateInfo.value?.state ?? null)
 
@@ -79,6 +80,7 @@ export function useImmunization(deps: ImmunizationDeps) {
   async function hydrateImmunizationState() {
     try {
       immunizationStateInfo.value = await loadImmunizationState()
+      stateRead.value = true
     } catch (err) {
       deps.errorMsg.value = t('读取策略防护状态失败：{error}', { error: String(err) })
     }
@@ -167,8 +169,6 @@ export function useImmunization(deps: ImmunizationDeps) {
   async function handleOpenImmunizeAction() {
     if (deps.targetModeActive.value && deps.targetAnalysis.value) {
       await handleTargetImmunizePreview()
-      await nextTick()
-      document.getElementById('target-imm-preview')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } else {
       deps.activeTab.value = 'guard'
       deps.guardSubTab.value = 'policy'
@@ -363,6 +363,7 @@ export function useImmunization(deps: ImmunizationDeps) {
     immThumbprints,
     certFilePath,
     extractedCert,
+    stateRead,
     immunizationStateInfo,
     immunizationState,
     targetImmPreview,

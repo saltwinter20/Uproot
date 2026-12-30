@@ -1,7 +1,7 @@
 import type { Component } from 'vue'
 import type { ActionOutcome, Finding } from '@/types/uproot'
 
-export type NavTab = 'scan' | 'guard' | 'backups' | 'rules'
+export type NavTab = 'health' | 'scan' | 'guard' | 'backups' | 'rules'
 export type WorkbenchSubView = 'main' | 'verify' | 'safemode'
 export type GuardSubTab = 'policy' | 'watch'
 export type EntryMode = 'target' | 'rulepack'

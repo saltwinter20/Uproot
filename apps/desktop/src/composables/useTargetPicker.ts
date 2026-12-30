@@ -10,12 +10,29 @@ export function useTargetPicker(setError: (msg: string | null) => void) {
   const pickerLoading = ref(false)
   const pickerData = ref<TargetCandidateList | null>(null)
 
+  const failed = ref(false)
+  const checkedAt = ref<Date | null>(null)
+  const reportSelection = ref(new Set<string>())
+  const ignored = ref(new Set<string>())
+
+  function toggleIgnore(id: string) {
+    if (ignored.value.has(id)) ignored.value.delete(id)
+    else ignored.value.add(id)
+  }
+
   async function refreshTargetPicker() {
+    if (pickerLoading.value) return
     pickerLoading.value = true
-    setError(null)
+    if (failed.value) setError(null)
+    failed.value = false
     try {
       pickerData.value = await listTargetCandidates()
+      checkedAt.value = new Date()
+      ignored.value.clear()
+      reportSelection.value.clear()
     } catch (e) {
+      failed.value = true
+      pickerData.value = null
       setError(String(e))
     } finally {
       pickerLoading.value = false
@@ -30,6 +47,7 @@ export function useTargetPicker(setError: (msg: string | null) => void) {
   }
 
   return {
+    failed, checkedAt, ignored, toggleIgnore, reportSelection,
     pickerOpen,
     pickerTab,
     pickerQuery,

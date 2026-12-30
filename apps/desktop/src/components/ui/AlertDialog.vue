@@ -66,7 +66,7 @@ function guardClose(ev: Event) {
               :transition="MOTION_SPRING_GENTLE"
               :class="
                 cn(
-                  'pointer-events-auto relative w-full rounded-xl border bg-card text-card-foreground shadow-[0_18px_50px_rgba(0,0,0,0.26)] focus:outline-none dark:shadow-[0_20px_60px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.06)]',
+                  'pointer-events-auto relative w-full rounded-2xl bg-card text-card-foreground shadow-[0_24px_68px_rgba(3,17,27,0.32)] focus:outline-none',
                   contentClass,
                 )
               "

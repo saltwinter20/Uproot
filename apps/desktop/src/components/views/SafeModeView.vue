@@ -75,10 +75,10 @@ const emit = defineEmits<{
         <div class="divide-y">
           <div v-for="item in deferredItems" :key="item.id" class="space-y-0.5 px-3 py-2 text-xs">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="font-medium text-foreground">{{ item.display_name }}</span>
+              <span class="break-all font-medium text-foreground">{{ item.display_name }}</span>
               <Badge variant="outline">{{ t(ARTIFACT_KIND_LABELS[item.kind]) }}</Badge>
             </div>
-            <div class="truncate font-mono text-muted-foreground selectable">{{ item.target }}</div>
+            <div class="break-all font-mono text-muted-foreground selectable">{{ item.target }}</div>
           </div>
         </div>
       </ScrollArea>

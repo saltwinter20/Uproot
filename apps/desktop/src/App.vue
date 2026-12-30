@@ -3,17 +3,19 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AnimatePresence, Motion, MotionConfig } from 'motion-v'
 import { ConfigProvider, TooltipProvider } from 'reka-ui'
 import {
-  AlertTriangle, CheckCircle2, History, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2,
+  AlertTriangle, CheckCircle2, RefreshCw, ShieldAlert,
 } from 'lucide-vue-next'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppOverlays from '@/components/layout/AppOverlays.vue'
-import AppSidebar from '@/components/layout/AppSidebar.vue'
+import AppNavigation from '@/components/layout/AppNavigation.vue'
 import ConfirmDialog from '@/components/modals/ConfirmDialog.vue'
 import DryRunModal from '@/components/modals/DryRunModal.vue'
 import TargetPickerModal from '@/components/modals/TargetPickerModal.vue'
 import Alert from '@/components/ui/Alert.vue'
 import Button from '@/components/ui/Button.vue'
 import ScrollArea from '@/components/ui/ScrollArea.vue'
+import HealthView from '@/components/views/HealthView.vue'
+import { useNavigation } from '@/composables/useNavigation'
 import BackupsView from '@/components/views/BackupsView.vue'
 import GuardView from '@/components/views/GuardView.vue'
 import RulesView from '@/components/views/RulesView.vue'
@@ -35,9 +37,9 @@ import { initLocale, t } from '@/lib/i18n'
 import { MOTION_FAST, MOTION_PAGE } from '@/lib/motion'
 import { isSafeBootArmed } from '@/lib/workbench'
 import type { Finding, RulePackSummary, SystemStatus } from '@/types/uproot'
-import type { GuardSubTab, NavItem, NavTab } from '@/types/view'
+import type { GuardSubTab, NavTab } from '@/types/view'
 
-const activeTab = ref<NavTab>('scan')
+const activeTab = ref<NavTab>('health')
 const guardSubTab = ref<GuardSubTab>('policy')
 const status = ref<SystemStatus | null>(null)
 const rulePacks = ref<RulePackSummary[]>([])
@@ -81,42 +83,13 @@ const safemode = useSafeMode({
 const backupMgr = useBackups({ busy, busyText, errorMsg, showToast, askConfirm: confirm.askConfirm })
 const watcher = useWatch({ targetAnalysis: wb.targetAnalysis, busy, busyText, errorMsg, showToast })
 
-const navItems = computed<NavItem[]>(() => [
-  { id: 'scan', label: t('卸载清理'), icon: Trash2 },
-  { id: 'guard', label: t('防止复活'), icon: ShieldCheck },
-  { id: 'backups', label: t('恢复备份'), icon: History },
-  { id: 'rules', label: t('高级规则'), icon: SlidersHorizontal },
-])
+const { navItems, currentTargetName, compactSteps, pageMotionKey, handleStepSelect } = useNavigation(wb, activeTab, busy, auditDrawerOpen)
 const safeBootArmed = computed(() => isSafeBootArmed(status.value?.boot_state))
-const currentTargetName = computed(() =>
-  wb.targetAnalysis.value && wb.targetModeActive.value ? wb.targetAnalysis.value.profile.display_name : null,
-)
-const compactSteps = computed(() => [
-  { n: 1, label: t('选软件'), enabled: true },
-  { n: 2, label: t('看清单'), enabled: !!wb.scanReport.value },
-  { n: 3, label: t('备份清理'), enabled: !!wb.dryRunReport.value && !wb.removeReport.value },
-  { n: 4, label: t('复检'), enabled: !!wb.removeReport.value || !!wb.verifyReport.value },
-])
+const fullPage = computed(() => activeTab.value === 'health' ||
+  (activeTab.value === 'scan' && !wb.scanReport.value && wb.workbenchSubView.value === 'main'))
 const sidecarMissingOnWindows = computed(
   () => status.value?.runtime_mode === 'tauri' && status.value.os === 'windows' && !status.value.is_admin && !status.value.cli_sidecar_path,
 )
-const pageMotionKey = computed(() =>
-  activeTab.value === 'scan' ? `scan-${wb.workbenchSubView.value}-${wb.removeReport.value ? 'done' : wb.scanReport.value ? 'review' : 'entry'}` : activeTab.value,
-)
-
-function handleStepSelect(step: number) {
-  activeTab.value = 'scan'
-  if (step === 1) {
-    if (wb.scanReport.value || wb.removeReport.value || wb.verifyReport.value) { auditDrawerOpen.value = false; wb.handleChangeTarget() }
-    return
-  }
-  if (step === 2 && wb.scanReport.value) { wb.workbenchSubView.value = 'main'; return }
-  if (step === 3 && wb.dryRunReport.value && !wb.removeReport.value) {
-    wb.workbenchSubView.value = 'main'; wb.dryRunModalOpen.value = true; return
-  }
-  if (step === 4 && (wb.removeReport.value || wb.verifyReport.value)) wb.workbenchSubView.value = 'verify'
-}
-
 function handleToggleCategory(items: Finding[], select: boolean) {
   for (const item of items) {
     if (item.removable) wb.toggleFinding(item, select)
@@ -130,6 +103,7 @@ function handleInspectFinding(finding: Finding) {
 
 function handleBrowserDrop(ev: DragEvent) {
   wb.dragActive.value = false
+  if (busy.value) return
   const file = ev.dataTransfer?.files.item(0)
   const path = file ? getDroppedFilePath(file) : null
   if (activeTab.value === 'guard' && guardSubTab.value === 'policy') {
@@ -162,14 +136,23 @@ function handleAnalyzeActor(path: string) {
   void wb.requestAnalyzeTarget(path)
 }
 
-function handleOpenBackups() { activeTab.value = 'backups'; void backupMgr.refreshBackups() }
+function handleOpenBackups() { activeTab.value = 'backups' }
 function handleOpenTargetPolicy() { activeTab.value = 'scan'; wb.workbenchSubView.value = 'main'; void imm.handleOpenImmunizeAction() }
 
 watch(activeTab, (tab) => {
   if (tab === 'backups') void backupMgr.refreshBackups()
   if (tab === 'scan' && !wb.scanReport.value && !picker.pickerData.value) void picker.refreshTargetPicker()
 })
-watch(() => wb.scanReport.value?.report_id, () => { auditDrawerOpen.value = false })
+watch(() => wb.scanReport.value, (report) => {
+  auditDrawerOpen.value = false
+  if (!report && !picker.pickerData.value) void picker.refreshTargetPicker()
+})
+watch(wb.removeReport, (report) => {
+  if (!report || wb.sessionRestored.value) return
+  if (wb.scanReport.value?.rule_packs.includes('checkup')) activeTab.value = 'scan'
+  void picker.refreshTargetPicker()
+})
+watch(pageMotionKey, () => mainScrollEl.value?.scrollTo({ top: 0, behavior: 'instant' }))
 
 onMounted(async () => {
   initLocale(); initTheme()
@@ -183,7 +166,8 @@ onMounted(async () => {
   await imm.hydrateImmunizationState()
   try { wb.hydrateFromSession(await loadLastSession()) }
   catch (err) { errorMsg.value = t('恢复上次会话失败：{error}', { error: String(err) }) }
-  if (!wb.scanReport.value) void picker.refreshTargetPicker()
+  if (wb.scanReport.value && activeTab.value === 'health') activeTab.value = 'scan'
+  void picker.refreshTargetPicker()
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     try {
       const { getCurrentWebview } = await import('@tauri-apps/api/webview')
@@ -194,7 +178,7 @@ onMounted(async () => {
         else if (p.type === 'drop') {
           wb.dragActive.value = false
           const firstPath = p.paths.at(0)
-          if (!firstPath) return
+          if (!firstPath || busy.value) return
           if (activeTab.value === 'guard' && guardSubTab.value === 'policy') {
             imm.certFilePath.value = firstPath; showToast(t('已填入证书样本路径，可点击「提取指纹」。'))
           } else {
@@ -214,20 +198,20 @@ onBeforeUnmount(() => { if (unlistenDragDrop) unlistenDragDrop() })
   <MotionConfig reduced-motion="user">
     <ConfigProvider>
       <TooltipProvider :delay-duration="260" :skip-delay-duration="120">
-        <div class="relative flex h-screen w-screen overflow-hidden bg-background text-foreground">
-          <AppSidebar
-            :nav-items="navItems" :active-tab="activeTab" :status="status" :is-dark="isDark"
+        <div class="relative flex h-screen w-screen flex-col overflow-clip bg-background text-foreground">
+          <AppNavigation
+            :toast-msg="toastMsg" :nav-items="navItems" :active-tab="activeTab" :status="status" :is-dark="isDark"
             :safemode-pending-count="wb.removeReport.value?.deferred_items.length ?? 0"
             :safe-boot-armed="safeBootArmed" :immunization-active="!!imm.immunizationState.value?.active"
             :has-saved-backup="!!wb.removeReport.value?.backup_manifest_path" :busy="busy"
-            @update:active-tab="activeTab = $event" @toggle-dark="toggleDark" @relaunch-admin="handleRelaunchAdmin"
+            @error="errorMsg = $event" @update:active-tab="activeTab = $event" @toggle-dark="toggleDark" @relaunch-admin="handleRelaunchAdmin"
           />
-          <main class="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
             <AppHeader
               :title="navItems.find((n) => n.id === activeTab)?.label ?? ''"
-              :show-stepper="activeTab === 'scan'"
-              :steps="compactSteps" :workflow-step="wb.workflowStep.value"
-              :verify-step-warning="wb.verifyStepWarning.value" :toast-msg="toastMsg"
+              :show-stepper="activeTab === 'scan' && !!wb.scanReport.value"
+              :steps="compactSteps" :workflow-step="wb.workflowStep.value === 3 && !wb.dryRunModalOpen.value ? 2 : wb.workflowStep.value"
+              :verify-step-warning="wb.verifyStepWarning.value"
               @select-step="handleStepSelect"
             />
             <AnimatePresence :initial="false">
@@ -253,39 +237,54 @@ onBeforeUnmount(() => { if (unlistenDragDrop) unlistenDragDrop() })
               </div>
               <Button variant="outline" size="sm" class="h-7 text-xs" :disabled="busy" @click="safemode.handleRequestCancelSafeMode">{{ t('取消安全模式') }}</Button>
             </div>
-            <ScrollArea ref="mainScrollAreaRef" class="min-h-0 flex-1" viewport-class="px-5 py-5 lg:px-8 lg:py-6">
-              <div class="mx-auto w-full max-w-[1280px] space-y-4">
-                <Alert v-if="sidecarMissingOnWindows" variant="warning">
-                  <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
-                  <span>{{ t('未找到 uproot-cli.exe sidecar：普通用户权限下发起清理 / 安全模式 / 策略防护将无法通过 UAC 提权执行。请以管理员身份运行或将 uproot-cli.exe 放在同目录。') }}</span>
-                </Alert>
-                <Alert v-if="wb.sessionRestored.value" variant="info">
-                  <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
-                  <div class="flex flex-1 flex-wrap items-center justify-between gap-2">
-                    <span>{{ t('已恢复上次会话数据（目标 / 扫描 / 清理报告）；可直接继续复检、安全模式或策略防护。') }}</span>
-                    <div class="flex items-center gap-2">
-                      <Button
-                        v-if="wb.removeReport.value"
-                        variant="outline"
-                        size="sm"
-                        :disabled="busy"
-                        @click="wb.sessionRestored.value = false; activeTab = 'scan'; wb.workbenchSubView.value = 'verify'"
-                      >
-                        {{ t('立即复检') }}
-                      </Button>
-                      <Button variant="ghost" size="sm" @click="wb.sessionRestored.value = false">{{ t('知道了') }}</Button>
-                    </div>
+            <AppOverlays
+              :drag-active="wb.dragActive.value"
+              :drag-message="activeTab === 'guard' && guardSubTab === 'policy' ? t('松手即可填入证书样本路径') : t('松手即可分析此目标')"
+              :error-msg="errorMsg" :show-error-toast="!!errorMsg && !wb.dryRunModalOpen.value && !(activeTab === 'backups' && errorMsg === backupMgr.loadError.value)"
+              @dismiss-error="errorMsg = null"
+            />
+            <div v-if="sidecarMissingOnWindows || wb.sessionRestored.value" class="max-h-[20vh] shrink-0 space-y-1 overflow-auto px-6 py-1">
+              <Alert v-if="sidecarMissingOnWindows" variant="warning">
+                <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
+                <span>{{ t('未找到 uproot-cli.exe sidecar：普通用户权限下发起清理 / 安全模式 / 策略防护将无法通过 UAC 提权执行。请以管理员身份运行或将 uproot-cli.exe 放在同目录。') }}</span>
+              </Alert>
+              <Alert v-if="wb.sessionRestored.value" variant="info">
+                <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0 stroke-[1.6]" />
+                <div class="flex flex-1 flex-wrap items-center justify-between gap-2">
+                  <span>{{ t('已恢复上次会话数据（目标 / 扫描 / 清理报告）；可直接继续复检、安全模式或策略防护。') }}</span>
+                  <div class="flex items-center gap-2">
+                    <Button
+                      v-if="wb.removeReport.value"
+                      variant="outline"
+                      size="sm"
+                      :disabled="busy"
+                      @click="wb.sessionRestored.value = false; activeTab = 'scan'; wb.workbenchSubView.value = 'verify'"
+                    >
+                      {{ t('立即复检') }}
+                    </Button>
+                    <Button variant="ghost" size="sm" @click="wb.sessionRestored.value = false">{{ t('知道了') }}</Button>
                   </div>
-                </Alert>
+                </div>
+              </Alert>
+            </div>
+            <ScrollArea ref="mainScrollAreaRef" class="min-h-0 flex-1" viewport-class="[container-type:size]">
+              <div class="mx-auto w-full" :class="!fullPage && 'max-w-[1512px] px-6 [--page-inset:20px] py-(--page-inset) xl:px-9 xl:[--page-inset:24px]'">
                 <AnimatePresence mode="wait" :initial="false">
                   <Motion
                     :key="pageMotionKey"
                     :initial="{ opacity: 0, y: 8 }" :animate="{ opacity: 1, y: 0 }"
-                    :exit="{ opacity: 0, y: -5 }" :transition="MOTION_PAGE"
+                    :exit="{ opacity: 0, transition: { duration: 0.08 } }" :transition="MOTION_PAGE"
                     class="space-y-4"
                   >
+                    <HealthView
+                      v-if="activeTab === 'health'"
+                      :data="picker.pickerData.value" :loading="picker.pickerLoading.value" :busy="busy"
+                      :status="status" :failed="picker.failed.value" :checked-at="picker.checkedAt.value"
+                      @toggle-ignore="picker.toggleIgnore" :ignored="picker.ignored.value" @refresh="picker.refreshTargetPicker"
+                      v-model:selected="picker.reportSelection.value" @preview="wb.previewReport" @review="wb.reviewCheckupItem"
+                    />
                     <VerifyView
-                      v-if="activeTab === 'scan' && wb.workbenchSubView.value === 'verify'"
+                      v-else-if="activeTab === 'scan' && wb.workbenchSubView.value === 'verify'"
                       :verify-report="wb.verifyReport.value" :target-name="currentTargetName"
                       :deferred-count="wb.removeReport.value?.deferred_items.length ?? 0"
                       :failed-count="wb.failedFindings.value.length" :busy="busy"
@@ -304,11 +303,11 @@ onBeforeUnmount(() => { if (unlistenDragDrop) unlistenDragDrop() })
                     />
                     <WorkbenchMainView
                       v-else-if="activeTab === 'scan'"
-                      :entry-mode="wb.entryMode.value" :target-path-input="wb.targetPathInput.value"
+                      :target-path-input="wb.targetPathInput.value"
                       :drag-active="wb.dragActive.value" :busy="busy" :is-demo-mode="status?.runtime_mode === 'browser-demo'"
-                      :rule-packs="rulePacks" :picker-tab="picker.pickerTab.value" :picker-query="picker.pickerQuery.value"
+                      :rule-packs="rulePacks"
                       :picker-loading="picker.pickerLoading.value" :picker-data="picker.pickerData.value"
-                      :scan-report="wb.scanReport.value" :cleanup-plan="wb.cleanupPlan.value" :dry-run-ready="!!wb.dryRunReport.value"
+                      :scan-report="wb.scanReport.value" :cleanup-plan="wb.cleanupPlan.value"
                       :remove-report="wb.removeReport.value" :verify-report="wb.verifyReport.value"
                       :target-analysis="wb.targetAnalysis.value" :target-mode-active="wb.targetModeActive.value"
                       :current-target-name="currentTargetName" :show-cleanup-details="wb.showCleanupDetails.value"
@@ -320,16 +319,14 @@ onBeforeUnmount(() => { if (unlistenDragDrop) unlistenDragDrop() })
                       :stats="wb.stats.value" :run-uninstallers="wb.runUninstallers.value"
                       :selected-ids="wb.selectedIds.value" :active-finding="wb.activeFinding.value"
                       :audit-drawer-open="auditDrawerOpen"
-                      @switch-mode="wb.handleEntryModeSwitch" @update:target-path-input="wb.targetPathInput.value = $event"
+                      @update:target-path-input="wb.targetPathInput.value = $event"
                       @update:drag-active="wb.dragActive.value = $event" @browser-drop="handleBrowserDrop"
                       @analyze-target="wb.requestAnalyzeTarget" @browse-target="wb.handleBrowseTarget"
-                      @use-example="wb.requestAnalyzeTarget('C:\\Users\\Alice\\Desktop\\RogueBox 工具箱.lnk')"
-                      @rule-scan="wb.requestRuleScan" @update:picker-tab="picker.pickerTab.value = $event"
-                      @update:picker-query="picker.pickerQuery.value = $event" @refresh-picker="picker.refreshTargetPicker"
+                      @rule-scan="wb.requestRuleScan" @refresh-picker="picker.refreshTargetPicker"
                       @select-seed="wb.requestAnalyzeTargetSeed" @change-target="wb.handleChangeTarget"
                       @preview-target-immunize="imm.handleTargetImmunizePreview"
                       @update:show-cleanup-details="wb.showCleanupDetails.value = $event" @retry-failed="wb.handleRetryFailed"
-                      @verify="wb.handleVerifyAndShow" @preview="wb.handleNextStep" @open-preview="wb.dryRunModalOpen.value = true"
+                      @verify="wb.handleVerifyAndShow"
                       @open-safemode="wb.workbenchSubView.value = 'safemode'" @open-immunize="imm.handleOpenImmunizeAction"
                       @open-watch="handleTraceCreator" @open-verify="wb.workbenchSubView.value = 'verify'"
                       @open-backups="handleOpenBackups" @restore-backup="wb.handleRequestRestoreBackup"
@@ -347,7 +344,7 @@ onBeforeUnmount(() => { if (unlistenDragDrop) unlistenDragDrop() })
                       :mode="imm.immMode.value" :applocker="imm.immAppLocker.value" :wdac="imm.immWdac.value"
                       :thumbprints="imm.immThumbprints.value" :cert-file-path="imm.certFilePath.value"
                       :extracted-cert="imm.extractedCert.value" :preview="imm.immunizePreview.value"
-                      :preview-stale="imm.immPreviewStale.value" :state-info="imm.immunizationStateInfo.value"
+                      :preview-stale="imm.immPreviewStale.value" :state-read="imm.stateRead.value" :state-info="imm.immunizationStateInfo.value"
                       :target-analysis="wb.targetAnalysis.value" :since-minutes="watcher.sinceMinutes.value"
                       :watch-duration-secs="watcher.watchDurationSecs.value" :events="watcher.forensicEvents.value"
                       :match-current-target="watcher.matchCurrentTarget.value" :busy="busy"
@@ -366,6 +363,7 @@ onBeforeUnmount(() => { if (unlistenDragDrop) unlistenDragDrop() })
                     <BackupsView
                       v-else-if="activeTab === 'backups'"
                       :backups="backupMgr.backups.value" :loading="backupMgr.backupsLoading.value" :busy="busy"
+                      :load-error="backupMgr.loadError.value" @report="activeTab = 'health'"
                       @refresh="backupMgr.refreshBackups" @restore="backupMgr.requestRestoreFromManifest"
                     />
                     <RulesView
@@ -381,18 +379,12 @@ onBeforeUnmount(() => { if (unlistenDragDrop) unlistenDragDrop() })
               </div>
             </ScrollArea>
             <WorkbenchFooter
-              :visible="activeTab === 'scan' && wb.workbenchSubView.value === 'main' && !!wb.scanReport.value && !wb.removeReport.value && auditDrawerOpen"
+              :visible="activeTab === 'scan' && wb.workbenchSubView.value === 'main' && !!wb.scanReport.value && !wb.removeReport.value && wb.stats.value.removable > 0"
               :selected-count="wb.stats.value.selected" :has-preview="!!wb.dryRunReport.value" :busy="busy"
               @clear="wb.clearSelection" @open-preview="wb.dryRunModalOpen.value = true"
               @preview="wb.handleNextStep" @confirm="wb.handleRequestCleanup"
             />
           </main>
-          <AppOverlays
-            :drag-active="wb.dragActive.value"
-            :drag-message="activeTab === 'guard' && guardSubTab === 'policy' ? t('松手即可填入证书样本路径') : t('松手即可分析此目标')"
-            :error-msg="errorMsg" :show-error-toast="!!errorMsg && !wb.dryRunModalOpen.value"
-            @dismiss-error="errorMsg = null"
-          />
           <DryRunModal
             :open="wb.dryRunModalOpen.value" :dry-run-report="wb.dryRunReport.value" :cleanup-plan="wb.cleanupPlan.value"
             :selected-count="wb.stats.value.selected" :busy="busy" :refreshing="wb.previewRefreshing.value"

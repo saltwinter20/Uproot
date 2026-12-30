@@ -1883,7 +1883,17 @@ fn build_scan_report(
 /// Analyze an arbitrary user-provided target seed and derive a cleanup report.
 pub fn analyze_target(adapter: &dyn SystemAdapter, seed: TargetSeed) -> Result<TargetAnalysis> {
     let (snapshot, raw_warnings) = adapter.collect_snapshot()?;
-    let (profile, inspection, alternatives, notes) = build_profile(adapter, &snapshot, &seed)?;
+    analyze_snapshot(adapter, &snapshot, seed, raw_warnings)
+}
+
+/// Share a single read-only inventory across multiple targets in one preview.
+pub fn analyze_snapshot(
+    adapter: &dyn SystemAdapter,
+    snapshot: &SystemSnapshot,
+    seed: TargetSeed,
+    raw_warnings: Vec<String>,
+) -> Result<TargetAnalysis> {
+    let (profile, inspection, alternatives, notes) = build_profile(adapter, snapshot, &seed)?;
 
     let synthesize_root_dir = profile
         .install_root
@@ -1903,8 +1913,8 @@ pub fn analyze_target(adapter: &dyn SystemAdapter, seed: TargetSeed) -> Result<T
         .unwrap_or(false);
 
     let (findings, source_candidates) =
-        collect_target_findings(adapter, &snapshot, &profile, synthesize_root_dir)?;
-    let report = build_scan_report(&snapshot, findings, raw_warnings);
+        collect_target_findings(adapter, snapshot, &profile, synthesize_root_dir)?;
+    let report = build_scan_report(snapshot, findings, raw_warnings);
 
     Ok(TargetAnalysis {
         analysis_id: Uuid::new_v4().to_string(),

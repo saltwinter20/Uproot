@@ -1,7 +1,9 @@
 import { computed, ref, watch, type Ref } from 'vue'
+import type { ReportRequest } from '@/lib/reportRows'
+import type { CheckupItem } from '@/lib/checkup'
 import { useCleanupActions } from '@/composables/useCleanupActions'
 import { useWorkbenchSelection } from '@/composables/useWorkbenchSelection'
-import { analyzeTarget, analyzeTargetSeed, clearSession, pickPath, runScan } from '@/lib/api'
+import { analyzeTarget, analyzeTargetSeed, clearSession, pickPath, prepareCheckup, runScan } from '@/lib/api'
 import { t } from '@/lib/i18n'
 import {
   computeCleanupResultGroups,
@@ -108,7 +110,7 @@ export function useWorkbench(deps: WorkbenchDeps) {
     }
   }
 
-  function applyAnalysisResult(analysis: TargetAnalysis, pathForInput: string) {
+  function applyAnalysisResult(analysis: TargetAnalysis, pathForInput: string, fromCheckup: boolean) {
     targetAnalysis.value = analysis
     entryMode.value = 'target'
     workbenchSubView.value = 'main'
@@ -120,32 +122,26 @@ export function useWorkbench(deps: WorkbenchDeps) {
     scanReport.value = analysis.report
     removeReport.value = null
     verifyReport.value = null
-    sel.selectedIds.value = new Set(idsForStrength(analysis.report, sel.targetStrength.value))
+    sel.selectedIds.value = new Set(fromCheckup ? [] : idsForStrength(analysis.report, sel.targetStrength.value))
+    if (fromCheckup) deps.activeTab.value = 'scan'
     sel.expandedGroups.value = new Set(sel.allGroupNames.value)
     sel.activeFinding.value = analysis.report.findings.at(0) ?? null
     sel.resetFindingFilters()
     showTargetDetails.value = false
     sessionRestored.value = false
-    deps.showToast(
-      t('已分析目标：{name}（关联 {count} 项，已按{strength}方案预设勾选）', {
-        name: analysis.profile.display_name,
-        count: analysis.report.findings.length,
-        strength: sel.strengthLabel(sel.targetStrength.value),
-      }),
-    )
   }
 
   function hasPendingWork(): boolean {
     return !!(removeReport.value || cleanupPlan.value || dryRunReport.value || verifyReport.value)
   }
 
-  async function runAnalyzeTask(runner: () => Promise<TargetAnalysis>, labelPath: string) {
+  async function runAnalyzeTask(runner: () => Promise<TargetAnalysis>, labelPath: string, fromCheckup = false) {
     deps.closePicker()
     deps.busy.value = true
-    deps.busyText.value = t('正在解析目标并关联系统痕迹（解析快捷方式 → 关联软件 → 查找源头）…')
+    deps.busyText.value = t('正在查找与软件有关的文件、服务和启动项…')
     deps.errorMsg.value = null
     try {
-      applyAnalysisResult(await runner(), labelPath)
+      applyAnalysisResult(await runner(), labelPath, fromCheckup)
     } catch (e) {
       deps.errorMsg.value = String(e)
     } finally {
@@ -180,6 +176,49 @@ export function useWorkbench(deps: WorkbenchDeps) {
       return
     }
     await runAnalyzeTask(() => analyzeTargetSeed(seed), labelPath)
+  }
+
+  async function previewReport(requests: ReportRequest[]) {
+    if (deps.busy.value || !requests.length) return
+    const preview = async () => {
+      deps.busy.value = true
+      deps.busyText.value = t('正在核对所选项目…')
+      deps.errorMsg.value = null
+      try {
+        const report = await prepareCheckup(requests)
+        resetWorkbench('target', false)
+        scanReport.value = report
+        sel.selectedIds.value = new Set(report.findings.map(f => f.id))
+        sel.activeFinding.value = report.findings.at(0) ?? null
+        await actions.handleNextStep()
+      } catch (err) {
+        deps.errorMsg.value = String(err)
+      } finally {
+        deps.busy.value = false
+        deps.busyText.value = null
+      }
+    }
+    if (removeReport.value || (scanReport.value && !scanReport.value.rule_packs.includes('checkup'))) {
+      deps.askConfirm({
+        title: t('切换到新的检查对象？'),
+        message: t('这会替换当前清单和勾选结果，已保存的备份不受影响。'),
+        confirmLabel: t('预览清理方案'),
+        action: preview,
+      })
+      return
+    }
+    await preview()
+  }
+
+  function reviewCheckupItem(item: CheckupItem) {
+    const review = () => runAnalyzeTask(() => analyzeTargetSeed(item.seed), item.path, true)
+    if (!scanReport.value && !hasPendingWork()) return review()
+    deps.askConfirm({
+      title: t('切换到新的检查对象？'),
+      message: t('这会替换当前清单和勾选结果，已保存的备份不受影响。'),
+      confirmLabel: t('继续检查'),
+      action: review,
+    })
   }
 
   async function requestReanalyzeTarget() {
@@ -232,7 +271,6 @@ export function useWorkbench(deps: WorkbenchDeps) {
       sel.expandedGroups.value = new Set(sel.allGroupNames.value)
       sel.activeFinding.value = rep.findings.at(0) ?? null
       sessionRestored.value = false
-      deps.showToast(t('扫描完成：共发现 {count} 项，请勾选要清理的项目', { count: rep.findings.length }))
     } catch (e) {
       deps.errorMsg.value = String(e)
     } finally {
@@ -311,9 +349,7 @@ export function useWorkbench(deps: WorkbenchDeps) {
     if (scanReport.value) {
       sel.selectedIds.value = cleanupPlan.value
         ? new Set(cleanupPlan.value.selected_ids)
-        : targetAnalysis.value
-          ? new Set(idsForStrength(targetAnalysis.value.report, sel.targetStrength.value))
-          : new Set()
+        : new Set()
       sel.expandedGroups.value = new Set(sel.allGroupNames.value)
       sel.activeFinding.value = scanReport.value.findings.at(0) ?? null
     }
@@ -328,6 +364,13 @@ export function useWorkbench(deps: WorkbenchDeps) {
     workbenchSubView, busy: deps.busy, busyText: deps.busyText, errorMsg: deps.errorMsg,
     mainScrollEl: deps.mainScrollEl, showToast: deps.showToast, askConfirm: deps.askConfirm,
     resetFindingFilters: sel.resetFindingFilters,
+  })
+
+  // Returning to the report abandons the temporary plan, not the report's checkboxes.
+  watch(dryRunModalOpen, open => {
+    if (!open && !removeReport.value && deps.activeTab.value === 'health' && scanReport.value?.rule_packs.includes('checkup')) {
+      resetWorkbench('target')
+    }
   })
 
   watch([runUninstallers, createRestorePoint], () => {
@@ -347,7 +390,7 @@ export function useWorkbench(deps: WorkbenchDeps) {
     createRestorePoint, sessionRestored, targetModeActive, failedFindings,
     removeSummary, cleanupResultGroups, workflowStep, verifyStepWarning,
     ...sel,
-    requestAnalyzeTarget, requestAnalyzeTargetSeed, requestReanalyzeTarget,
+    previewReport, reviewCheckupItem, requestAnalyzeTarget, requestAnalyzeTargetSeed, requestReanalyzeTarget,
     handleBrowseTarget, requestRuleScan, handleEntryModeSwitch,
     handleChangeTarget, handleStartNewTask, hydrateFromSession,
     ...actions,
